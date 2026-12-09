@@ -9,8 +9,11 @@
 ## شروع سریع
 
 ```bash
-# ۱. gh و git رو نصب کن، بعد یه بار وارد شو
-sudo pacman -S github-cli git
+# ۱. gh و git و پایتون ۳٫۹ به بالا رو نصب کن، بعد یه بار وارد شو
+# Arch:   sudo pacman -S github-cli git python
+# Debian/Ubuntu: sudo apt install gh git python3
+# Fedora: sudo dnf install gh git python3
+# macOS:  brew install gh git python
 gh auth login
 
 # ۲. این ریپو رو کلون کن و پوشه گیست‌ها رو انتخاب کن
@@ -181,10 +184,13 @@ git config --global user.email "erffanhub-00@users.noreply.github.com"
 **یه چیزی ناموفق شد. تغییرم رو از دست دادم؟**
 نه. پوش ناموفق کامیت رو پوش‌نشده می‌ذاره، و دفعه بعد دوباره امتحان می‌شه. پول ناموفق فایل‌های لوکالت رو دست نمی‌زنه.
 
+## لایسنس
+
+MIT — فایل [LICENSE](LICENSE) را ببینید.
+
 ---
 
 ## Me
-
 [![Telegram](https://img.shields.io/badge/Telegram-erffan__hub-blue?style=for-the-badge&logo=telegram)](https://t.me/erffan_hub)
 [![Twitter](https://img.shields.io/badge/Twitter-@Erffanhub__00-000000?style=for-the-badge&logo=x&logoColor=white)](https://x.com/Erffanhub_00)
 [![Gist](https://img.shields.io/badge/Gist-Profile-000000?style=for-the-badge&logo=github)](https://gist.github.com/erffanhub-00)

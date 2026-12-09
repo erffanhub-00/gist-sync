@@ -9,8 +9,11 @@ You choose one folder, once. Every gist lives in that folder, one subfolder per 
 ## Quick start
 
 ```bash
-# 1. Install gh and git, then log in once
-sudo pacman -S github-cli git
+# 1. Install gh, git and Python 3.9+, then log in once
+# Arch:   sudo pacman -S github-cli git python
+# Debian/Ubuntu: sudo apt install gh git python3
+# Fedora: sudo dnf install gh git python3
+# macOS:  brew install gh git python
 gh auth login
 
 # 2. Clone this repo and choose your gists folder
@@ -181,10 +184,13 @@ Each cheat sheet has its own public URL that is shared everywhere (profile, READ
 **Something failed. Did I lose my change?**
 No. A failed push leaves the commit unpushed, and it is retried next time. A failed pull does not touch your local files.
 
+## License
+
+MIT — see [LICENSE](LICENSE).
+
 ---
 
 ## Me
-
 [![Telegram](https://img.shields.io/badge/Telegram-erffan__hub-blue?style=for-the-badge&logo=telegram)](https://t.me/erffan_hub)
 [![Twitter](https://img.shields.io/badge/Twitter-@Erffanhub__00-000000?style=for-the-badge&logo=x&logoColor=white)](https://x.com/Erffanhub_00)
 [![Gist](https://img.shields.io/badge/Gist-Profile-000000?style=for-the-badge&logo=github)](https://gist.github.com/erffanhub-00)
