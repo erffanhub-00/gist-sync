@@ -14,7 +14,8 @@ from .config import (
 )
 from .github import check_gh, check_git, fetch_gists, folder_name_for_gist
 from .gitutil import commit_count, is_whitespace_only, last_line, run, sync_counts
-from .local import local_gist_map, local_gists, loose_files, loose_folders, sync_one
+from .local import (local_gist_map, local_gists, loose_files,
+                    loose_folders, scan_for_secrets, sync_one)
 from .output import error, fail, info, ok, skip
 from .ui import (
     ask_description,
@@ -223,6 +224,11 @@ def create_gist_and_clone(files, secret, desc, base, target_name=None,
     still sees them. If creating or cloning fails, the source
     folder is moved back, so nothing is lost.
     """
+    hits = scan_for_secrets([Path(f) for f in files])
+    if hits:
+        error(f"Refusing to publish possible secret file(s): "
+              f"{', '.join(hits)}. Remove them first.")
+        return 1
     folder = target_name or Path(files[0]).stem
     target = base / folder if folder else base
     moved_aside = None
@@ -232,16 +238,24 @@ def create_gist_and_clone(files, secret, desc, base, target_name=None,
         # from their new place below.
         moved_aside = base / (".gist-sync-tmp-" + folder)
         if moved_aside.exists():
-            # Left over from an interrupted earlier run: ours to remove.
-            shutil.rmtree(moved_aside, ignore_errors=True)
+            # Only remove leftovers we marked as ours.
+            if (moved_aside / ".gist-sync-marker").is_file():
+                shutil.rmtree(moved_aside, ignore_errors=True)
+            else:
+                error(f"Folder {moved_aside.name} already exists and "
+                      f"is not ours; move it away first.")
+                return 1
         try:
             source_folder.rename(moved_aside)
+            (moved_aside / ".gist-sync-marker").write_text("gist-sync\n")
         except OSError as exc:
             error(f"Could not move the folder aside: {exc}")
             return 1
         files = [moved_aside / Path(p).name for p in files]
     cmd = ["gh", "gist", "create"]
-    cmd.extend(str(f) for f in files)
+    # Dash-prefixed names must not be parsed as flags (e.g. --public).
+    cmd.extend(("./" + str(f)) if str(f).startswith("-") else str(f)
+               for f in files)
     # gh has NO --secret flag: secret is its default.
     if not secret:
         cmd.append("--public")

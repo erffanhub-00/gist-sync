@@ -137,6 +137,9 @@ def folder_name_for_gist(gist):
     id. Otherwise (no files listed) the gist id itself.
     """
     stems = [Path(name).stem for name in (gist.get("files") or []) if name]
+    stems = [s for s in stems
+             if s and s not in (".", "..") and "/" not in s and "\\" not in s
+             and not any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in s)]
     if not stems:
         return gist["id"]
     if len(stems) == 1:

@@ -18,7 +18,7 @@ from .commands import (
 from .config import USERNAME, resolve_base_dir
 from .github import check_gh, check_git, fetch_gists, folder_name_for_gist
 from .gitutil import last_line, run
-from .local import local_gist_map
+from .local import gist_remote_id, local_gist_map
 from .output import error, fail, info, ok
 from .ui import (
     ask_description,
@@ -134,9 +134,8 @@ def _remove_local_folder(base, gist):
     """Remove the local folder of a deleted gist, if it is ours.
 
     Returns True when a folder was removed. A folder is only
-    removed when its git remote points at this gist (or it is
-    not a git repo at all): a folder with the same name that
-    belongs to another gist is never touched.
+    removed only when its git remote proves it is this gist's
+    clone: a same-named non-git or foreign folder is never touched.
     """
     candidates = []
     folder = local_gist_map(base).get(gist["id"])
@@ -146,13 +145,12 @@ def _remove_local_folder(base, gist):
     candidates.append(base / name)
     candidates.append(base / gist["id"])
     for candidate in candidates:
-        if not candidate.is_dir():
+        if not candidate.is_dir() or candidate.is_symlink():
             continue
-        code, out, _err = run(
-            ["git", "config", "--get", "remote.origin.url"], cwd=candidate
-        )
-        if code == 0 and gist["id"] not in out:
-            continue  # Belongs to another gist: leave it alone.
+        # Only ever delete a folder proven to be this gist's clone.
+        # A same-named non-git or foreign folder is never touched.
+        if gist_remote_id(candidate) != gist["id"]:
+            continue
         shutil.rmtree(candidate, ignore_errors=True)
         if candidate.exists():
             error(f"Could not remove the local folder: {candidate.name}")

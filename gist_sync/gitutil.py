@@ -1,6 +1,9 @@
 """Small git helpers. Nothing here prints; callers report errors."""
 
+import os
 import subprocess
+
+from .output import sanitize
 
 
 def run(cmd, cwd=None, timeout=120):
@@ -10,6 +13,10 @@ def run(cmd, cwd=None, timeout=120):
     command could not be started at all. Output is decoded with
     errors replaced, so an unexpected byte never crashes the run.
     """
+    if cmd and cmd[0] == "git":
+        # Never execute repo-configured helpers/hooks from scanned folders.
+        cmd = [cmd[0], "-c", "core.fsmonitor=", "-c",
+               f"core.hooksPath={os.devnull}"] + list(cmd[1:])
     try:
         result = subprocess.run(
             cmd, cwd=cwd, capture_output=True, text=True,
@@ -32,7 +39,7 @@ def last_line(text, limit=200):
     Git's multi-line hints end with useless lines like "git push <name>",
     so the last line alone is not a good error message.
     """
-    lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+    lines = [sanitize(line.strip()) for line in (text or "").splitlines() if line.strip()]
     if not lines:
         return ""
     keywords = ("fatal", "error", "failed", "not logged", "not found",
