@@ -2,195 +2,258 @@
 
 > [فارسی](README_fa.md)
 
-All your GitHub Gists, in one folder, kept in sync — with a menu you drive with the arrow keys.
+Manage all your GitHub Gists from one root folder. Give gist-sync the
+root, and it fetches every public and secret gist from your logged-in
+GitHub account, brings each one into its own folder, and syncs local
+and website changes whenever you choose **Auto sync**.
 
-You choose one folder, once. Every gist lives in that folder, one subfolder per gist. Edit a file in VS Code or Obsidian, open the menu, hit Auto sync, and it is on GitHub. Edit a gist on the GitHub website instead, and the next Auto sync pulls it down here. File names are never renamed: files inside a gist keep exactly the name they have on GitHub, or the name you gave the file when you created the gist.
+## How it works
+
+You choose one **root** folder. Each direct child folder inside the
+root is one gist, including a single-file gist. The folder name is the
+shared base name, and the language of each file is marked by its
+suffix:
+
+```text
+gists/                         <- root you choose
+├─ useful-links/
+│  ├─ useful-links-fa.md
+│  └─ useful-links-en.md
+└─ docker-guide/
+   └─ docker-guide-fa.md
+```
+
+- One language file means a single-language gist.
+- Both files mean the same gist, bilingual.
+- To add another language later, put the correctly named file in the
+  same folder and sync. It joins the same gist; no new gist is made.
+- Files do not belong directly in the root.
+- Folder names use lowercase English letters, numbers, and hyphens.
+
+Correct:
+
+```text
+useful-links/useful-links-fa.md
+useful-links/useful-links-en.md
+```
+
+Not correct:
+
+```text
+useful-links.md
+useful-links/links-fa.md
+useful-links/useful-links-FA.md
+```
+
+gist-sync reports the exact expected name. It does not guess or rename
+your files by itself.
+
+## Requirements
+
+- Python 3.9 or newer
+- `git`
+- GitHub CLI (`gh`)
+- A GitHub account logged in through `gh`
+
+Install the tools for your system:
+
+```bash
+# Arch Linux
+sudo pacman -S github-cli git python
+
+# Debian / Ubuntu
+sudo apt install gh git python3
+
+# Fedora
+sudo dnf install gh git python3
+
+# macOS
+brew install gh git python
+```
+
+Log in once and set your git identity:
+
+```bash
+gh auth login
+git config --global user.name "Your Name"
+git config --global user.email "you@example.com"
+```
+
+gist-sync stores no token. It uses your existing `gh` login, so it can
+see both your public and secret gists.
 
 ## Quick start
 
-```bash
-# 1. Install gh, git and Python 3.9+, then log in once
-# Arch:   sudo pacman -S github-cli git python
-# Debian/Ubuntu: sudo apt install gh git python3
-# Fedora: sudo dnf install gh git python3
-# macOS:  brew install gh git python
-gh auth login
+Clone this repository:
 
-# 2. Clone this repo and choose your gists folder
+```bash
 git clone https://github.com/erffanhub-00/gist-sync.git
 cd gist-sync
-python3 gist_sync.py setup
+```
 
-# 3. Open the menu
+Give it your root folder:
+
+```bash
+python3 gist_sync.py setup
+```
+
+Type the root path, for example `~/gists` or a folder inside your
+Obsidian vault. Press Enter when it asks to fetch all your gists. The
+program clones every missing gist into its own folder inside the root.
+
+The root is saved in `~/.config/gist-sync/config.json`, so you only do
+this once.
+
+## Daily use
+
+Edit gist files in VS Code, Obsidian, or any editor. Whenever you want
+to sync, open the menu:
+
+```bash
 python3 gist_sync.py
 ```
 
-No pip packages needed — standard library only. No token is stored in this program; it uses your `gh` login. All terminal output is in English. Python 3.9+.
+Choose **Auto sync**. It starts immediately and:
 
-A standalone Linux binary is also attached to the releases — no Python needed, but `gh` and `git` are still required.
+- clones gists that exist on GitHub but not in your root;
+- commits and pushes local changes;
+- pulls edits made on the GitHub website;
+- offers valid new folders in the root for gist creation;
+- reports invalid folders and misplaced root files with the reason;
+- leaves a two-sided conflict untouched for you to resolve.
 
-## The menu
-
-Running with no command opens the menu (`python3 gist_sync.py menu` opens the same menu). Move with the **up/down arrow keys** and confirm with **Enter** — the chosen line is highlighted. Typing the number works too, and `q` quits. When arrow keys are not available, type the number instead. The menu and status lines are colored on a terminal; piped output stays plain.
-
-```
-  > Auto sync
-    Create new gist
-    Delete a gist
-    List all gists
-    Clone all gists
-    Status
-    Sync all
-    About Me
-    Change gists folder
-    Exit
-  ↑ ↓ to move, Enter to choose, or type the number, q to quit
-```
-
-After each task it asks you to press Enter, then goes back to the menu. Nothing runs by itself: Auto sync is only menu option 1 (or `python3 gist_sync.py auto`).
-
-## Auto sync
+You can also run the same flow without the menu:
 
 ```bash
 python3 gist_sync.py auto
 ```
 
-Auto sync detects everything and asks once before changing anything:
+## Create a new gist
 
-- **Gists on GitHub missing locally** — cloned. You are asked for the folder name, with the program's suggestion shown as the default (Enter accepts it).
-- **Files you changed locally** — listed by name, so you see exactly what really changed, never a vague count. Committed as `auto update: YYYY-MM-DD HH:MM` and pushed.
-- **Commits waiting to be pushed** — listed as `2 commit(s) not pushed yet`, and pushed.
-- **Edits you made on the GitHub website** — listed as `1 update(s) to pull from GitHub`, and pulled down (fast-forward only). If a gist changed both here and on the website at once, it is left alone with a clear message instead of being guessed at.
-- **A file sitting directly in your gists folder** — offered as a new gist: public (1) or secret (2, default secret), description optional. After it is created, the loose file is removed, because it now lives inside its gist folder.
-- **A folder sitting directly in your gists folder** — offered as one multi-file gist, the same way.
+Create a folder and a language file inside your root:
 
-Before syncing, it asks `Show what changed?` (default No). Say yes and it shows, per gist, the changed file names and a short diff summary, plus the new commits waiting on GitHub — so you can check where it changed before anything moves. Then it asks `Sync now?` once (Enter means yes). If nothing changed, it just says `Everything is up to date.` and does nothing on GitHub.
-
-## Create a gist
-
-Menu option 2, or:
-
-```bash
-# From a file (public by default)
-python3 gist_sync.py create my-file.md --desc "My gist"
-
-# Secret (unlisted) instead
-python3 gist_sync.py create my-file.md --desc "My gist" --secret
+```text
+gists/
+└─ useful-links/
+   └─ useful-links-fa.md
 ```
 
-From the menu you can also create from a **folder**: all its files become one gist, so an English + Persian pair stays together. The folder keeps its file or folder name — no name is asked, because it already has one. Files inside subfolders are not part of the gist, only files directly in that folder. The new gist is cloned into your gists folder right after creation, so you can manage it like the rest.
-
-The gist description is typed in the terminal, so it has to be English — Persian does not render correctly in the terminal.
-
-## Clone and folder names
+Then open the menu and choose **Create new gist**, or run:
 
 ```bash
-python3 gist_sync.py clone
+python3 gist_sync.py create useful-links --desc "Useful links"
 ```
 
-A gist created on the GitHub website is still cloned into a readable folder: its name comes from the files inside it — one file gives its name, several files give the common part of their names. There is no table of gist IDs to folder names anywhere in the program. A local gist is recognised by its folder's git remote, not by its folder name, so renaming a folder yourself breaks nothing, and clone/auto never create a duplicate copy under a different name.
+For a secret gist:
 
-## List and delete
+```bash
+python3 gist_sync.py create useful-links --secret
+```
 
-Lists show **10 per page** (`list` and Delete): `n` goes to the next page, `p` to the previous one, and numbering continues across pages. When there is no terminal, the list is printed all at once.
+Later, to make it bilingual, add the other language file to the same
+folder:
 
-Delete (menu option 3) first fetches the freshest list from GitHub, shows only the name (no description, because a description can be Persian and would mess up the terminal), and asks once more — default No — before deleting the gist from GitHub and removing its local folder.
+```text
+useful-links/useful-links-en.md
+```
 
-## All commands
+Then run **Auto sync**. The English file is added to the same gist.
+
+## Menu
+
+Run `python3 gist_sync.py` and use the arrow keys:
+
+| Option | What it does |
+|---|---|
+| Auto sync | Fetch missing gists and sync every change |
+| Create new gist | Create a gist from a valid new folder in the root |
+| Delete a gist | Pick from a fresh GitHub list and delete after confirmation |
+| List all gists | Show public and secret gists |
+| Clone all gists | Clone every missing gist into the root |
+| Status | Show folders, languages, changes, and naming problems |
+| Sync all | Pull, commit, and push linked gist folders |
+| About Me | Show the author's links |
+| Change root folder | Choose a different root and fetch gists into it |
+| Exit | Close the menu |
+
+## Commands
 
 | Command | What it does |
-| --- | --- |
-| `python3 gist_sync.py` | Open the menu (default) |
-| `python3 gist_sync.py auto` | Detect everything, ask once, sync everything |
-| `python3 gist_sync.py setup [folder]` | Choose the gists folder, once, saved |
-| `python3 gist_sync.py list` | List all your gists on GitHub |
-| `python3 gist_sync.py clone` | Clone all gists into your folder |
-| `python3 gist_sync.py status` | Show which local gists changed, are unpushed, or are behind GitHub |
-| `python3 gist_sync.py sync` | Commit and push all changed gists; pull website edits |
-| `python3 gist_sync.py create <file> [--secret] [--desc "..."]` | Create a new gist from file(s) |
-| `python3 gist_sync.py menu` | Open the menu |
+|---|---|
+| `python3 gist_sync.py` | Open the arrow-key menu |
+| `python3 gist_sync.py auto` | Fetch missing gists and sync every change |
+| `python3 gist_sync.py setup [root]` | Choose or change the root |
+| `python3 gist_sync.py list` | List public and secret gists |
+| `python3 gist_sync.py clone` | Clone missing gists into the root |
+| `python3 gist_sync.py status` | Show status and naming problems |
+| `python3 gist_sync.py sync` | Sync linked gist folders |
+| `python3 gist_sync.py create <folder>` | Create a gist from a folder in the root |
+| `python3 gist_sync.py --root <path> status` | Use another root for one run |
+| `python3 gist_sync.py --version` | Show the version |
 
-To run once in a different folder, without changing the saved choice:
+Terminal output is English so it renders correctly in every terminal.
 
-```bash
-python3 gist_sync.py --base-dir ~/other-folder sync
-```
+## Safety
 
-## How sync works
+- A failed push leaves the commit unpushed; the next sync retries it.
+- Website edits are pulled only as a clean fast-forward.
+- If a gist changed both locally and on GitHub, gist-sync stops for
+  that gist instead of guessing a merge.
+- Possible secret files and obvious token content are refused before
+  create or sync.
+- Symlinked gist folders are not followed.
+- Delete uses a fresh list from GitHub, defaults to No, and removes a
+  local folder only when its remote proves it belongs to that gist.
 
-For every folder inside the chosen folder that is a git repo:
+## Troubleshooting
 
-1. It fetches the latest state from GitHub first.
-2. If the website has new commits and the local tree is clean, it pulls (fast-forward only).
-3. If files changed here, they are committed as `auto update: YYYY-MM-DD HH:MM` and pushed.
-4. If a push fails, the error is shown clearly, the other gists are still processed, and the failed gist is retried next time instead of silently being lost.
+**`gh` is not logged in**
 
-A summary is printed at the end. The program exits with code `1` when a gist failed, so a timer or script can tell something went wrong.
+Run `gh auth login`, then try again.
 
-## Setup details
+**Git does not know who you are**
 
-The chosen folder is saved in `~/.config/gist-sync/config.json` (only the folder path, nothing secret). The default is `~/gists` — just press Enter to accept it. To change the folder later, run `setup` again; the old folder's files stay where they are, the program never moves them itself.
+Set `user.name` and `user.email` as shown in Requirements.
 
-## Program structure
+**Invalid gist folder**
 
-The code is written modularly, one module per job, so each part can be read and tested separately:
+Check that the folder is directly inside the root and contains
+`<folder>-fa.md` and/or `<folder>-en.md`, with no extra visible files
+or subfolders.
 
-```
-gist_sync.py            # entry point: python3 gist_sync.py
-gist_sync/
-  __init__.py           # version
-  __main__.py           # python3 -m gist_sync
-  output.py             # terminal output (colored only on a terminal)
-  config.py             # where the gists folder is (setup, --base-dir)
-  gitutil.py            # running git and reading its answers
-  github.py             # talking to GitHub through gh
-  local.py              # gist folders on this machine, syncing one of them
-  ui.py                 # asking the user (menu, prompts, lists)
-  commands.py           # commands (list, clone, status, sync, create, auto)
-  menu.py               # arrow-key menu
-  cli.py                # argument parsing and entry point
-```
+**A file is reported as misplaced**
 
-## FAQ
+Move it into its own gist folder inside the root and give it the
+standard language name.
 
-**I edited a gist on the website. How do I bring it here?**
-Hit Auto sync (menu option 1). It pulls the website's commits into your local folder.
+**Changed both here and on GitHub**
 
-**I made a local folder and put a file in it. Can I upload it?**
-Yes. Menu option 2 → From a folder. All its files become one gist, the folder keeps its name, and the gist is cloned back into the same folder, so you can keep editing it there.
+Open that gist folder, resolve the difference yourself, then run
+**Auto sync** again. gist-sync will not overwrite either side.
 
-**Can I rename a gist folder?**
-Yes, rename it however you like. The program recognises a gist by its git remote, not by its folder name.
+**Use a different root**
 
-**A file shows many additions and deletions, but I barely changed it?**
-Usually the line endings changed (the whole file rewritten with LF instead of CRLF, or the other way round). Auto sync labels it `(line endings/whitespace only)` — the content is the same.
+Run `python3 gist_sync.py setup` again, or use `--root <path>` for one
+command.
 
-**`git commit failed: unable to auto-detect email address`?**
-Git on this machine does not know your name and email. Run this once, then try again — nothing is lost, the change is still there:
+## Development
+
+The program uses only the Python standard library.
 
 ```bash
-git config --global user.name "Erffan_hub"
-git config --global user.email "erffanhub-00@users.noreply.github.com"
+python3 -m compileall gist_sync.py gist_sync
+python3 -m unittest discover -s tests -v
 ```
 
-Or use your own email instead of the noreply address. (Your exact noreply address is in GitHub Settings → Emails.)
-
-**Is it a problem to create the file in Obsidian?**
-No. Obsidian just creates a plain `.md` file and puts it in the same folder — and the program only sees these files. Obsidian on Linux saves line endings as LF, the same way GitHub likes them.
-
-**Why a gist, not a repo?**
-Each cheat sheet has its own public URL that is shared everywhere (profile, READMEs, Telegram channel), gets its own stars and forks, and secret gists exist for private things. A repo would be simpler to sync, but it would break those links.
-
-**Something failed. Did I lose my change?**
-No. A failed push leaves the commit unpushed, and it is retried next time. A failed pull does not touch your local files.
+Tests use a fake `gh` and local git remotes. They do not touch the
+network or a real GitHub account.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
-
----
+MIT. See [LICENSE](LICENSE).
 
 ## Me
+
 [![Telegram](https://img.shields.io/badge/Telegram-erffan__hub-blue?style=for-the-badge&logo=telegram)](https://t.me/erffan_hub)
 [![Twitter](https://img.shields.io/badge/Twitter-@Erffanhub__00-000000?style=for-the-badge&logo=x&logoColor=white)](https://x.com/Erffanhub_00)
 [![Gist](https://img.shields.io/badge/Gist-Profile-000000?style=for-the-badge&logo=github)](https://gist.github.com/erffanhub-00)

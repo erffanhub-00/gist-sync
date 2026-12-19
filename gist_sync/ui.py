@@ -60,28 +60,6 @@ def ask_public_or_secret():
     return True
 
 
-def ask_folder_name(suggestion, label="Folder name"):
-    """Ask for a folder name, showing the suggestion as the default.
-
-    Enter accepts the suggestion. The suggestion is what the
-    program would have used by itself (the file's name, or the
-    gist's files). When there is no terminal to ask in, the
-    suggestion is used without asking.
-    """
-    if not sys.stdin.isatty():
-        return suggestion
-    while True:
-        try:
-            answer = input(f"{label} [{suggestion}]: ").strip()
-        except EOFError:
-            return suggestion
-        if not answer:
-            return suggestion
-        if "/" in answer or "\\" in answer or answer in (".", ".."):
-            error("A folder name cannot contain / or \\. Try again.")
-            continue
-        return answer
-
 
 def ask_description():
     """Ask for a gist description. Enter means none.

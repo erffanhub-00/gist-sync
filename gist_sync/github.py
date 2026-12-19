@@ -5,12 +5,10 @@ import os
 import shutil
 from pathlib import Path
 
-from .config import USERNAME
 from .gitutil import last_line, run
+from .model import base_name_from_files
 from .output import error
 
-# The API returns this many gists per page; fetch_gists walks
-# through the pages, so having more gists than this still works.
 GISTS_PER_PAGE = 100
 
 
@@ -18,8 +16,8 @@ def check_gh():
     """Return True when gh is installed and logged in, else print why."""
     if shutil.which("gh") is None:
         error("gh is not installed.")
-        error("Install it with: sudo pacman -S github-cli")
-        error("Then log in with: gh auth login")
+        error("Install it with your system package manager, then run:")
+        error("  gh auth login")
         return False
     code, _out, err = run(["gh", "auth", "status"])
     if code != 0:
@@ -34,7 +32,7 @@ def check_gh():
 def check_git():
     if shutil.which("git") is None:
         error("git is not installed.")
-        error("Install it with: sudo pacman -S git")
+        error("Install it with your system package manager.")
         return False
     return True
 
@@ -50,10 +48,8 @@ def _parse_gist_items(data):
             continue
         raw_files = item.get("files")
         if isinstance(raw_files, dict):
-            # gh api: files is an object keyed by file name.
             names = sorted(raw_files.keys())
         elif isinstance(raw_files, list):
-            # gh gist list: files is a list of objects.
             names = sorted(
                 str(entry.get("filename", ""))
                 for entry in raw_files
@@ -66,13 +62,13 @@ def _parse_gist_items(data):
                 "id": str(item["id"]),
                 "description": str(item.get("description") or ""),
                 "files": names,
+                "public": item.get("public"),
             }
         )
     return gists
 
 
 def _parse_page(out):
-    """Parse one page of JSON, or None when it cannot be read."""
     try:
         data = json.loads(out)
     except json.JSONDecodeError:
@@ -82,19 +78,18 @@ def _parse_page(out):
 
 
 def fetch_gists():
-    """Return a list of {'id', 'description', 'files'}, or None on error.
+    """Return the logged-in user's gists, including secret gists.
 
-    Pages through the API, so all gists are returned even when
-    there are more than one page of them. 'files' is the list of
-    file names inside the gist, as GitHub reports them. It is used
-    to name the local folder when cloning.
+    The authenticated `gists` endpoint is used instead of a public
+    user endpoint, so secret gists are listed, cloned, and deleted
+    by the same flows as public gists. Pages are walked until a
+    short page is returned.
     """
     gists = []
     page = 1
     while True:
         code, out, err = run(
-            ["gh", "api",
-             f"users/{USERNAME}/gists?per_page={GISTS_PER_PAGE}&page={page}"]
+            ["gh", "api", f"gists?per_page={GISTS_PER_PAGE}&page={page}"]
         )
         if code != 0:
             if page > 1:
@@ -102,7 +97,7 @@ def fetch_gists():
                 if err.strip():
                     error(last_line(err))
                 return None
-            break  # First page failed: try the fallback below.
+            break
         items = _parse_page(out)
         if items is None:
             return None
@@ -111,10 +106,9 @@ def fetch_gists():
             return gists
         page += 1
 
-    # Fallback for the first page: gh gist list with JSON output.
     code, out, err = run(
         ["gh", "gist", "list", "--limit", "1000",
-         "--json", "id,description,files"]
+         "--json", "id,description,files,public"]
     )
     if code != 0:
         error("Could not fetch your gists from GitHub.")
@@ -127,24 +121,32 @@ def fetch_gists():
 
 
 def folder_name_for_gist(gist):
-    """Folder name for a gist dict from fetch_gists.
+    """Folder name for a gist.
 
-    The name comes from the files inside the gist: one file ->
-    its name without the extension (my-guide.md -> my-guide);
-    several files -> their common name part (guide-fa + guide-en
-    -> guide). So a gist created on the GitHub website still
-    clones into a readable folder instead of its 32-character
-    id. Otherwise (no files listed) the gist id itself.
+    Standard language files give the exact shared base name:
+    useful-links-fa.md + useful-links-en.md -> useful-links.
+    Other existing gists fall back to a readable common stem so
+    they can be fetched and synced without extra questions.
     """
-    stems = [Path(name).stem for name in (gist.get("files") or []) if name]
-    stems = [s for s in stems
-             if s and s not in (".", "..") and "/" not in s and "\\" not in s
-             and not any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in s)]
+    files = [name for name in (gist.get("files") or []) if name]
+    standard = base_name_from_files(files)
+    if standard:
+        return standard
+    stems = [Path(name).stem for name in files]
+    stems = [
+        stem for stem in stems
+        if stem and stem not in (".", "..") and "/" not in stem
+        and "\\" not in stem
+        and not any(ord(char) < 32 or 127 <= ord(char) <= 159
+                    for char in stem)
+    ]
     if not stems:
         return gist["id"]
     if len(stems) == 1:
         return stems[0]
     prefix = os.path.commonprefix(stems).rstrip("-_.")
-    if len(prefix) >= 3:
-        return prefix
-    return stems[0]
+    return prefix if len(prefix) >= 3 else stems[0]
+
+
+def is_standard_gist(gist):
+    return base_name_from_files(gist.get("files") or []) is not None

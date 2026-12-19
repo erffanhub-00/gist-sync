@@ -9,12 +9,10 @@ build/
 .env
 .env.*
 !.env.example
-.dev.vars
-.dev.vars.*
 *.pem
 *.key
 id_rsa*
+id_ed25519*
 *.p12
 credentials*.json
 *.log
-.wrangler/

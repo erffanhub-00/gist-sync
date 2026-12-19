@@ -1,16 +1,17 @@
-"""gist-sync: manage all your GitHub Gists from one folder.
+"""gist-sync: manage all your GitHub Gists from one root folder.
 
-One module per job, so each part can be read and tested on its own:
+One module per job:
 
+- model: root/folder/language naming rules
 - output: terminal output (colors only on a terminal, English only)
-- config: where the gists live (saved choice, --base-dir, setup)
+- config: the saved root folder choice
 - gitutil: running git and reading its answers
 - github: talking to GitHub through the `gh` CLI
-- local: the gist folders on this machine, and syncing one of them
-- ui: asking the user things (menus, prompts, lists)
-- commands: the commands (list, clone, status, sync, create, auto)
-- menu: the arrow-key menu (what runs with no command)
+- local: linked gist folders and syncing one of them
+- ui: menus, prompts, and paged lists
+- commands: setup, list, clone, status, sync, create, auto
+- menu: the arrow-key menu
 - cli: argument parsing and the entry point
 """
 
-__version__ = "1.9.0"
+__version__ = "2.0.0"
