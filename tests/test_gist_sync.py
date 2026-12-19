@@ -491,7 +491,7 @@ class IntegrationTests(unittest.TestCase):
             timeout=60,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn(f"Using root: {self.root}", result.stdout)
+        self.assertIn(f"Using root: {self.root.resolve()}", result.stdout)
 
     def test_setup_root_fetches_all_gists(self):
         self.create_single()
