@@ -1,3 +1,5 @@
+![Gist-Sync](assets/banner-jellykit.svg)
+
 # gist-sync
 
 > [فارسی](README_fa.md)
@@ -251,6 +253,8 @@ network or a real GitHub account.
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+---
 
 ## Me
 [![Telegram](https://img.shields.io/badge/Telegram-erffan__hub-blue?style=for-the-badge&logo=telegram)](https://t.me/erffan_hub)

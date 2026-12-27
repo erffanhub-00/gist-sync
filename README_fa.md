@@ -1,3 +1,5 @@
+![Gist-Sync](assets/banner-jellykit.svg)
+
 # gist-sync
 
 > [English](README.md)
@@ -250,6 +252,8 @@ python3 -m unittest discover -s tests -v
 ## لایسنس
 
 MIT. فایل [LICENSE](LICENSE) را ببین.
+
+---
 
 ## Me
 [![Telegram](https://img.shields.io/badge/Telegram-erffan__hub-blue?style=for-the-badge&logo=telegram)](https://t.me/erffan_hub)
