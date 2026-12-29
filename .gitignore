@@ -1,9 +1,7 @@
-__pycache__/
-*.py[cod]
-.venv/
 dist/
-build/
-*.egg-info/
+*.exe
+/gist-sync
+/gist-sync.exe
 
 # Secrets / local files
 .env

@@ -7,3 +7,7 @@ updates:
     groups:
       minor-patch:
         update-types: [minor, patch]
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
