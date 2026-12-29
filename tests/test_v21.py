@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,9 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from harness import cleanup_tmp, temp_dir  # noqa: E402
 
 from gist_sync import engine, github, ui  # noqa: E402
 from gist_sync.engine import Action, RootLock, scan_root  # noqa: E402
@@ -101,7 +105,7 @@ class PromptTests(unittest.TestCase):
 
 class LockTests(unittest.TestCase):
     def test_second_run_blocked_and_stale_recovered(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             first = RootLock(root)
             self.assertTrue(first.acquire())
@@ -118,13 +122,20 @@ class LockTests(unittest.TestCase):
 class ScanTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_tmp, self.tmp)
         base = Path(self.tmp.name)
         self.root = base / "root"
         self.root.mkdir()
         self.remotes = base / "remotes"
         self.remotes.mkdir()
-        self._env_patch = mock.patch.dict(os.environ, ENV)
+        gitconfig = base / ".gitconfig"
+        gitconfig.write_text(
+            "[core]\n\tautocrlf = false\n"
+            "[init]\n\tdefaultBranch = main\n",
+            encoding="utf-8",
+        )
+        self._env_patch = mock.patch.dict(
+            os.environ, {**ENV, "GIT_CONFIG_GLOBAL": str(gitconfig)})
         self._env_patch.start()
         self.addCleanup(self._env_patch.stop)
         self.counter = 0
@@ -193,7 +204,7 @@ class ScanTests(unittest.TestCase):
         self.assertTrue(any("orphan" in r
                             for b in scan.blocked for r in b.reasons))
         copy = self.root / "copy-links"
-        subprocess.run(["cp", "-r", str(folder), str(copy)], check=True)
+        shutil.copytree(folder, copy)
         scan = scan_root(self.root, [gist])
         self.assertEqual(scan.actions, [])
         self.assertEqual(len(scan.blocked), 2)
@@ -232,7 +243,6 @@ class ScanTests(unittest.TestCase):
     def test_relink_and_restore_actions(self):
         _folder, gist = self.make_clone()
         # Simulate interrupted create: folder unlinked, gist exists.
-        import shutil
         shutil.rmtree(self.root / "useful-links" / ".git")
         scan = scan_root(self.root, [gist])
         self.assertEqual([a.kind for a in scan.actions], ["relink"])

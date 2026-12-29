@@ -1,6 +1,9 @@
+import sys
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from harness import temp_dir  # noqa: E402
 
 from gist_sync.config import expand_folder
 from gist_sync.github import _parse_gist_items, folder_name_for_gist
@@ -65,7 +68,7 @@ class ParseGistItemsTests(unittest.TestCase):
 
 class LocalScanTests(unittest.TestCase):
     def test_root_scan_ignores_hidden_and_linked_folders(self):
-        with TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             (root / "note.md").write_text("x", encoding="utf-8")
             (root / ".hidden.md").write_text("x", encoding="utf-8")

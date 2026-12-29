@@ -1,6 +1,7 @@
 """Small git helpers. Nothing here prints; callers report errors."""
 
 import os
+import shutil
 import subprocess
 
 from .output import sanitize
@@ -13,7 +14,15 @@ def run(cmd, cwd=None, timeout=120):
     command could not be started at all. Output is decoded with
     errors replaced, so an unexpected byte never crashes the run.
     """
-    if cmd and cmd[0] == "git":
+    if cmd:
+        # Resolve through PATH/PATHEXT ourselves: on Windows,
+        # subprocess only finds .exe files for a bare name, so a
+        # gh installed as a .cmd/.bat shim would be missed (and a
+        # different gh later on PATH could answer instead).
+        resolved = shutil.which(cmd[0])
+        if resolved:
+            cmd = [resolved] + list(cmd[1:])
+    if cmd and os.path.basename(cmd[0]).lower() in ("git", "git.exe"):
         # Never execute repo-configured helpers/hooks from scanned folders.
         cmd = [cmd[0], "-c", "core.fsmonitor=", "-c",
                f"core.hooksPath={os.devnull}"] + list(cmd[1:])
@@ -27,7 +36,9 @@ def run(cmd, cwd=None, timeout=120):
         return -1, "", f"command not found: {cmd[0]}"
     except subprocess.TimeoutExpired:
         return -1, "", "command timed out"
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
+        # ValueError: Windows refuses unsafe arguments to a
+        # .bat/.cmd shim instead of running it.
         return -1, "", str(exc)
 
 

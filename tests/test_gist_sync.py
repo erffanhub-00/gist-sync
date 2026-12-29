@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -9,6 +10,9 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from harness import cleanup_tmp, temp_dir  # noqa: E402
 
 from gist_sync import commands, github, menu  # noqa: E402
 from gist_sync.local import gist_id_for_folder  # noqa: E402
@@ -46,6 +50,7 @@ def git(*git_args, cwd=None):
 
 state = load()
 if args[:2] == ["auth", "status"]:
+    print("fake-gh: authenticated")
     raise SystemExit(0)
 
 if args and args[0] == "api":
@@ -133,7 +138,7 @@ raise SystemExit(2)
 
 class ModelTests(unittest.TestCase):
     def test_standard_single_and_bilingual_folders(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             folder = Path(tmp) / "useful-links"
             folder.mkdir()
             (folder / "useful-links-fa.md").write_text("fa", encoding="utf-8")
@@ -147,7 +152,7 @@ class ModelTests(unittest.TestCase):
             self.assertEqual(inspected.languages, ("fa", "en"))
 
     def test_invalid_names_and_extra_files_are_reported(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             folder = Path(tmp) / "useful-links"
             folder.mkdir()
             (folder / "useful-links.md").write_text("plain", encoding="utf-8")
@@ -174,7 +179,7 @@ class ModelTests(unittest.TestCase):
 
 
     def test_gist_id_is_read_from_https_remote(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             folder = Path(tmp) / "useful-links"
             folder.mkdir()
             subprocess.run(
@@ -222,7 +227,7 @@ class FetchTests(unittest.TestCase):
 class IntegrationTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_tmp, self.tmp)
         base = Path(self.tmp.name)
         self.root = base / "root"
         self.root.mkdir()
@@ -230,17 +235,27 @@ class IntegrationTests(unittest.TestCase):
         self.home.mkdir()
         self.bin = base / "bin"
         self.bin.mkdir()
-        fake_gh = self.bin / "gh"
-        fake_gh.write_text(FAKE_GH, encoding="utf-8")
-        fake_gh.chmod(0o755)
+        self.install_fake_gh()
         self.state_path = base / "state.json"
         self.remotes = base / "remotes"
         self.log_path = base / "gh.log"
         self.log_path.write_text("", encoding="utf-8")
+        # Deterministic git config on every platform: no CRLF
+        # conversion, no dependence on the runner's global config.
+        gitconfig = self.home / ".gitconfig"
+        gitconfig.write_text(
+            "[core]\n\tautocrlf = false\n"
+            "[init]\n\tdefaultBranch = main\n",
+            encoding="utf-8",
+        )
         self.env = {
             **os.environ,
-            "PATH": f"{self.bin}:{os.environ['PATH']}",
+            "PATH": os.pathsep.join([str(self.bin), os.environ["PATH"]]),
             "HOME": str(self.home),
+            # Windows: Path.home() and the config dir come from
+            # these, not HOME.
+            "USERPROFILE": str(self.home),
+            "APPDATA": str(self.home / "AppData" / "Roaming"),
             "FAKE_GH_STATE": str(self.state_path),
             "FAKE_GH_REMOTES": str(self.remotes),
             "FAKE_GH_LOG": str(self.log_path),
@@ -249,7 +264,50 @@ class IntegrationTests(unittest.TestCase):
             "GIT_COMMITTER_NAME": "Test User",
             "GIT_COMMITTER_EMAIL": "test@example.com",
             "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": str(gitconfig),
         }
+        self.assert_fake_gh_answers()
+
+    def install_fake_gh(self):
+        """Fake gh that really executes on POSIX and on Windows.
+
+        POSIX: an executable shebang script named gh.
+        Windows: gh.py plus a gh.bat shim (a shebang script is not
+        executable there, which previously let the real, logged-out
+        gh answer instead). Product code resolves the shim through
+        shutil.which/PATHEXT in gist_sync.gitutil.run.
+        """
+        if sys.platform == "win32":
+            (self.bin / "gh.py").write_text(FAKE_GH, encoding="utf-8")
+            (self.bin / "gh.bat").write_text(
+                "@echo off\r\n"
+                f'"{sys.executable}" "%~dp0gh.py" %*\r\n'
+                "exit /b %ERRORLEVEL%\r\n",
+                encoding="utf-8", newline="",
+            )
+        else:
+            fake_gh = self.bin / "gh"
+            fake_gh.write_text(FAKE_GH, encoding="utf-8")
+            fake_gh.chmod(0o755)
+
+    def assert_fake_gh_answers(self):
+        """Fail loudly if anything but the fake gh answers.
+
+        Uses the product's own run() so the Windows PATHEXT/shim
+        resolution path is exercised exactly as in real use.
+        """
+        from gist_sync.gitutil import run as product_run
+
+        resolved = shutil.which("gh", path=self.env["PATH"])
+        self.assertIsNotNone(resolved, "gh not found on test PATH")
+        self.assertEqual(
+            Path(resolved).resolve().parent, self.bin.resolve(),
+            f"gh resolves outside the fake bin dir: {resolved}",
+        )
+        with mock.patch.dict(os.environ, self.env):
+            code, out, err = product_run(["gh", "auth", "status"])
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("fake-gh: authenticated", out)
 
     def program_env(self):
         env = dict(self.env)

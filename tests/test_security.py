@@ -1,8 +1,10 @@
 import subprocess
-import tempfile
+import sys
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from harness import temp_dir  # noqa: E402
 from gist_sync.local import (
     gist_remote_id,
     local_gists,
@@ -29,21 +31,21 @@ class SecurityTests(unittest.TestCase):
         self.assertEqual(sanitize("a\x1b]52;c;x\x07b"), "a]52;c;xb")
 
     def test_non_gist_repo_skipped_by_sync(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             repo = Path(tmp) / "other"
             make_repo(repo, "https://github.com/someone/other.git")
             self.assertIsNone(gist_remote_id(repo))
             self.assertEqual(sync_one(repo), "skip")
 
     def test_gist_remote_recognized(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             repo = Path(tmp) / "guide"
             gist_id = "a" * 32
             make_repo(repo, f"https://gist.github.com/user/{gist_id}.git")
             self.assertEqual(gist_remote_id(repo), gist_id)
 
     def test_delete_never_removes_unowned_folder(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             victim = root / "my-guide"
             victim.mkdir()
@@ -53,7 +55,7 @@ class SecurityTests(unittest.TestCase):
             self.assertTrue((victim / "keep.txt").exists())
 
     def test_secret_scan_names_and_content(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             (root / ".env").write_text("X=1", encoding="utf-8")
             (root / "notes.md").write_text(
@@ -66,7 +68,7 @@ class SecurityTests(unittest.TestCase):
             self.assertNotIn("clean.md", hits)
 
     def test_symlinked_folder_not_listed(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             real = root / "real"
             make_repo(real)

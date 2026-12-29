@@ -53,7 +53,10 @@ class RootLock:
         if pid == os.getpid():
             return True
         if sys.platform == "win32":
-            age = time.time() - self.path.stat().st_mtime
+            try:
+                age = time.time() - self.path.stat().st_mtime
+            except OSError:
+                return False
             return age < LOCK_STALE_SECONDS
         try:
             os.kill(pid, 0)
@@ -70,10 +73,13 @@ class RootLock:
             try:
                 fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             except FileExistsError:
-                stale = (
-                    time.time() - self.path.stat().st_mtime
-                    > LOCK_STALE_SECONDS
-                )
+                try:
+                    stale = (
+                        time.time() - self.path.stat().st_mtime
+                        > LOCK_STALE_SECONDS
+                    )
+                except OSError:
+                    stale = True
                 if stale or not self._holder_alive():
                     info("Removing a stale gist-sync lock from an old run.")
                     self.path.unlink(missing_ok=True)
