@@ -312,7 +312,7 @@ class IntegrationTests(unittest.TestCase):
     def create_single(self):
         folder = self.make_folder()
         result = self.run_program(
-            "create", "useful-links", "--secret", "--desc", "Useful links"
+            "create", "useful-links", "--secret", "--desc", "Useful links", "--yes"
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         gist = self.state()["gists"][0]
@@ -327,7 +327,7 @@ class IntegrationTests(unittest.TestCase):
         (folder / "useful-links-en.md").write_text(
             "# Useful links\n", encoding="utf-8"
         )
-        result = self.run_program("sync")
+        result = self.run_program("sync", "--yes")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(len(self.state()["gists"]), 1)
         self.assertEqual(
@@ -344,7 +344,7 @@ class IntegrationTests(unittest.TestCase):
 
         other_root = Path(self.tmp.name) / "other-root"
         other_root.mkdir()
-        result = self.run_program("clone", root=other_root)
+        result = self.run_program("clone", "--yes", root=other_root)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue(
             (other_root / "useful-links" / "useful-links-fa.md").exists()
@@ -364,19 +364,20 @@ class IntegrationTests(unittest.TestCase):
         (self.root / "loose.md").write_text("loose", encoding="utf-8")
         result = self.run_program("status")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("[MISPLACED] loose.md", result.stdout)
+        self.assertIn("loose.md", result.stdout)
+        self.assertIn("directly in the root", result.stdout)
 
     def test_wrong_new_language_name_blocks_sync_until_fixed(self):
         folder, gist = self.create_single()
         wrong = folder / "useful-links-english.md"
         wrong.write_text("# Useful links\n", encoding="utf-8")
-        result = self.run_program("sync")
+        result = self.run_program("sync", "--yes")
         self.assertEqual(result.returncode, 1)
         self.assertIn("useful-links-en.md", result.stdout + result.stderr)
         self.assertEqual(self.remote_files(gist["id"]), ["useful-links-fa.md"])
 
         wrong.rename(folder / "useful-links-en.md")
-        result = self.run_program("sync")
+        result = self.run_program("sync", "--yes")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("useful-links-en.md", self.remote_files(gist["id"]))
 
@@ -405,7 +406,7 @@ class IntegrationTests(unittest.TestCase):
     def test_website_edit_is_pulled(self):
         folder, gist = self.create_single()
         self.remote_edit(gist["id"], "# edited on website\n")
-        result = self.run_program("sync")
+        result = self.run_program("sync", "--yes")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(
             (folder / "useful-links-fa.md").read_text(encoding="utf-8"),
@@ -418,7 +419,7 @@ class IntegrationTests(unittest.TestCase):
             "# local edit\n", encoding="utf-8"
         )
         self.remote_edit(gist["id"], "# remote edit\n")
-        result = self.run_program("sync")
+        result = self.run_program("sync", "--yes")
         self.assertEqual(result.returncode, 1)
         self.assertIn("changed both here and on GitHub", result.stdout)
         self.assertEqual(
@@ -429,7 +430,7 @@ class IntegrationTests(unittest.TestCase):
 
     def test_auto_creates_valid_new_folder(self):
         self.make_folder(languages=("fa", "en"))
-        result = self.run_program("auto")
+        result = self.run_program("auto", "--yes")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         gist = self.state()["gists"][0]
         self.assertFalse(gist["public"])
@@ -443,9 +444,9 @@ class IntegrationTests(unittest.TestCase):
         folder.mkdir()
         (folder / "useful-links.md").write_text("plain", encoding="utf-8")
         (self.root / "loose.md").write_text("loose", encoding="utf-8")
-        result = self.run_program("auto")
+        result = self.run_program("auto", "--yes")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("invalid gist folder", result.stdout)
+        self.assertIn("Blocked / unknown", result.stdout)
         self.assertIn("loose.md", result.stdout)
         self.assertFalse(self.state_path.exists())
 
@@ -472,7 +473,7 @@ class IntegrationTests(unittest.TestCase):
         (folder / "legacy-name.md").write_text("# legacy edit\n", encoding="utf-8")
         status = self.run_program("status")
         self.assertNotIn("LEGACY", status.stdout + status.stderr)
-        result = self.run_program("sync")
+        result = self.run_program("sync", "--yes")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.remote_files(gist["id"]), ["legacy-name.md"])
 
@@ -496,45 +497,27 @@ class IntegrationTests(unittest.TestCase):
     def test_setup_root_fetches_all_gists(self):
         self.create_single()
         other_root = Path(self.tmp.name) / "setup-root"
-        result = self.run_program("setup", str(other_root), root=other_root)
+        result = self.run_program("setup", str(other_root), "--yes", root=other_root)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue(
             (other_root / "useful-links" / "useful-links-fa.md").exists()
         )
 
-    def test_auto_existing_gists_needs_no_extra_confirmation(self):
-        gist = {
-            "id": "0123456789abcdef0123456789abcdef",
-            "description": "",
-            "files": ["useful-links-fa.md"],
-            "public": True,
-        }
-        with mock.patch.object(commands, "check_gh", return_value=True), \
-                mock.patch.object(commands, "check_git", return_value=True), \
-                mock.patch.object(
-                    commands, "resolve_root_dir", return_value=self.root
-                ), \
-                mock.patch.object(
-                    commands, "fetch_gists", return_value=[gist]
-                ), \
-                mock.patch.object(commands, "local_gist_map", return_value={}), \
-                mock.patch.object(commands, "local_gists", return_value=[]), \
-                mock.patch.object(
-                    commands, "unlinked_folders", return_value=[]
-                ), \
-                mock.patch.object(
-                    commands, "loose_root_files", return_value=[]
-                ), \
-                mock.patch.object(
-                    commands, "clone_one_gist", return_value="cloned"
-                ) as clone, \
-                mock.patch.object(
-                    commands,
-                    "ask_yes_no",
-                    side_effect=AssertionError("extra confirmation asked"),
-                ):
-            self.assertEqual(commands.cmd_auto(object()), 0)
-        clone.assert_called_once()
+    def test_auto_without_confirmation_changes_nothing(self):
+        # No --yes and no terminal: the plan is shown, nothing runs.
+        self.make_folder()
+        result = self.run_program("auto")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Plan", result.stdout)
+        self.assertIn("Cancelled. Nothing was changed.", result.stdout)
+        self.assertFalse(self.state_path.exists())
+
+    def test_dry_run_shows_plan_and_changes_nothing(self):
+        self.make_folder()
+        result = self.run_program("auto", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Dry run: nothing was changed.", result.stdout)
+        self.assertFalse(self.state_path.exists())
 
     def test_existing_gist_clones_without_folder_question(self):
         gist = {
@@ -552,6 +535,7 @@ class IntegrationTests(unittest.TestCase):
         folder = self.make_folder()
         calls = []
         with mock.patch.object(menu, "pick_from_list", return_value=0), \
+                mock.patch.object(menu, "ask_yes_no", return_value=True), \
                 mock.patch.object(
                     menu, "ask_public_or_secret", return_value=True
                 ), \

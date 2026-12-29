@@ -110,3 +110,13 @@ def is_whitespace_only(path, lines):
         ["git", "diff", "HEAD", "--quiet", "--ignore-all-space"], cwd=path
     )
     return code == 0
+
+
+def head_sha(path):
+    code, out, _ = run(["git", "rev-parse", "HEAD"], cwd=path)
+    return out.strip() if code == 0 else None
+
+
+def upstream_sha(path):
+    code, out, _ = run(["git", "rev-parse", "@{u}"], cwd=path)
+    return out.strip() if code == 0 else None

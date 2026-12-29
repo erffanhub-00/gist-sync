@@ -77,6 +77,18 @@ def build_parser():
 
     common = argparse.ArgumentParser(add_help=False)
     _add_root_arguments(common, suppress=True)
+    common.add_argument(
+        "--yes", action="store_true", default=argparse.SUPPRESS,
+        help="Run the shown plan without asking (for automation).")
+    common.add_argument(
+        "--dry-run", action="store_true", default=argparse.SUPPRESS,
+        help="Show the report and plan, change nothing.")
+    parser.add_argument(
+        "--yes", action="store_true",
+        help="Run the shown plan without asking (for automation).")
+    parser.add_argument(
+        "--dry-run", action="store_true",
+        help="Show the report and plan, change nothing.")
     sub = parser.add_subparsers(dest="command", metavar="command")
 
     p_setup = sub.add_parser(
@@ -115,8 +127,11 @@ def build_parser():
     p_sync = sub.add_parser(
         "sync",
         parents=[common],
-        help="Pull, commit, and push every linked gist folder.",
+        help="Scan, show a plan, and sync after your confirmation.",
     )
+    p_sync.add_argument(
+        "name", nargs="?", default=None,
+        help="Sync only this gist folder (default: all).")
     p_sync.set_defaults(func=cmd_sync)
 
     p_create = sub.add_parser(
@@ -144,7 +159,7 @@ def build_parser():
     p_auto = sub.add_parser(
         "auto",
         parents=[common],
-        help="Detect missing, changed, new, and invalid gist folders.",
+        help="Full scan and plan: missing, changed, new, blocked.",
     )
     p_auto.set_defaults(func=cmd_auto)
     return parser

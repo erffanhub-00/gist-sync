@@ -83,41 +83,36 @@ def fetch_gists():
     The authenticated `gists` endpoint is used instead of a public
     user endpoint, so secret gists are listed, cloned, and deleted
     by the same flows as public gists. Pages are walked until a
-    short page is returned.
+    short page is returned and results are deduped by id, so a gist
+    created while paging never appears twice. Any failure is
+    reported with its real reason (auth, rate limit, offline) and
+    returns None; there is no silent fallback that could mask it.
     """
     gists = []
+    seen = set()
     page = 1
     while True:
         code, out, err = run(
             ["gh", "api", f"gists?per_page={GISTS_PER_PAGE}&page={page}"]
         )
         if code != 0:
-            if page > 1:
-                error("Could not fetch your gists from GitHub.")
-                if err.strip():
-                    error(last_line(err))
-                return None
-            break
+            error("Could not fetch your gists from GitHub.")
+            if err.strip():
+                error(last_line(err))
+            else:
+                error("Check your internet connection and run: "
+                      "gh auth status")
+            return None
         items = _parse_page(out)
         if items is None:
             return None
-        gists.extend(items)
+        for item in items:
+            if item["id"] not in seen:
+                seen.add(item["id"])
+                gists.append(item)
         if len(items) < GISTS_PER_PAGE:
             return gists
         page += 1
-
-    code, out, err = run(
-        ["gh", "gist", "list", "--limit", "1000",
-         "--json", "id,description,files,public"]
-    )
-    if code != 0:
-        error("Could not fetch your gists from GitHub.")
-        if err.strip():
-            error(last_line(err))
-        else:
-            error("Check your internet connection and run: gh auth status")
-        return None
-    return _parse_page(out)
 
 
 def folder_name_for_gist(gist):
@@ -150,3 +145,37 @@ def folder_name_for_gist(gist):
 
 def is_standard_gist(gist):
     return base_name_from_files(gist.get("files") or []) is not None
+
+
+_WINDOWS_RESERVED = {
+    "con", "prn", "aux", "nul",
+    *(f"com{i}" for i in range(1, 10)),
+    *(f"lpt{i}" for i in range(1, 10)),
+}
+
+
+def safe_folder_name(gist, taken_casefold=()):
+    """Deterministic folder name that is safe on every filesystem.
+
+    The standard name is kept whenever possible. A name that is
+    taken (case-insensitively), hidden, Windows-reserved, or full of
+    characters a filesystem rejects gets a short gist-id suffix, so
+    cloning never fails forever on the same name. Existing folders
+    are never renamed by this; it only names new clones.
+    """
+    import re as _re
+
+    wanted = folder_name_for_gist(gist)
+    cleaned = _re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", wanted)
+    cleaned = cleaned.strip(" .-")
+    suffix = gist["id"][:8]
+    if not cleaned or cleaned.casefold() in _WINDOWS_RESERVED:
+        cleaned = f"gist-{suffix}"
+    if cleaned != wanted or cleaned.casefold() in taken_casefold:
+        candidate = f"{cleaned}-{suffix}"
+        counter = 2
+        while candidate.casefold() in taken_casefold:
+            candidate = f"{cleaned}-{suffix}-{counter}"
+            counter += 1
+        return candidate
+    return cleaned

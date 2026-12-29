@@ -103,8 +103,9 @@ Type the root path, for example `~/gists` or a folder inside your
 Obsidian vault. Press Enter when it asks to fetch all your gists. The
 program clones every missing gist into its own folder inside the root.
 
-The root is saved in `~/.config/gist-sync/config.json`, so you only do
-this once.
+The root choice is saved (`~/.config/gist-sync/config.json`, or
+`%APPDATA%\gist-sync\config.json` on Windows; an existing old config
+is still read), so you only do this once.
 
 ## Daily use
 
@@ -115,20 +116,40 @@ to sync, open the menu:
 python3 gist_sync.py
 ```
 
-Choose **Auto sync**. It starts immediately and:
+The menu opens with a **scan report** already shown: what is up to
+date, what is ready to sync (with every local change listed), and
+what is blocked or unknown, with the exact reason. Nothing changes
+during the scan.
 
-- clones gists that exist on GitHub but not in your root;
-- commits and pushes local changes;
-- pulls edits made on the GitHub website;
-- offers valid new folders in the root for gist creation;
-- reports invalid folders and misplaced root files with the reason;
-- leaves a two-sided conflict untouched for you to resolve.
+Choose **Sync**. You get a numbered **plan** first:
 
-You can also run the same flow without the menu:
+```text
+Plan (nothing has changed yet):
+  1. [x] useful-links: commit local changes and push
+       - changed: useful-links-fa.md
+  2. [x] docker-guide: pull updates from GitHub
+       - 1 update(s) on GitHub
+Enter = run this plan, numbers = toggle items (e.g. 2 4), q = cancel:
+```
+
+Type item numbers to switch them off, press Enter to run exactly the
+plan you approved, or `q` to cancel. Before each item runs, its state
+is rechecked against the plan; if anything changed in the meantime,
+that item is skipped and reported. After each item, the result is
+verified before success is reported.
+
+The same flow works without the menu:
 
 ```bash
-python3 gist_sync.py auto
+python3 gist_sync.py auto            # full scan and plan
+python3 gist_sync.py sync            # linked folders only
+python3 gist_sync.py sync docker-guide   # one gist only
+python3 gist_sync.py auto --dry-run  # report and plan, change nothing
+python3 gist_sync.py auto --yes      # run the plan without asking
 ```
+
+`--yes` is the explicit opt-in for automation. Without a terminal and
+without `--yes`, gist-sync shows the plan and changes nothing.
 
 ## Create a new gist
 
@@ -163,19 +184,19 @@ Then run **Auto sync**. The English file is added to the same gist.
 
 ## Menu
 
-Run `python3 gist_sync.py` and use the arrow keys:
+Run `python3 gist_sync.py`. The scan report is shown first, then the
+arrow-key menu:
 
 | Option | What it does |
 |---|---|
-| Auto sync | Fetch missing gists and sync every change |
+| Sync | Scan, show the plan, run it after your confirmation |
+| Sync one gist | Pick a single gist and sync only that one |
 | Create new gist | Create a gist from a valid new folder in the root |
 | Delete a gist | Pick from a fresh GitHub list and delete after confirmation |
 | List all gists | Show public and secret gists |
-| Clone all gists | Clone every missing gist into the root |
-| Status | Show folders, languages, changes, and naming problems |
-| Sync all | Pull, commit, and push linked gist folders |
-| About Me | Show the author's links |
+| Refresh report | Scan again and show the report |
 | Change root folder | Choose a different root and fetch gists into it |
+| About Me | Show the author's links |
 | Exit | Close the menu |
 
 ## Commands
@@ -183,12 +204,14 @@ Run `python3 gist_sync.py` and use the arrow keys:
 | Command | What it does |
 |---|---|
 | `python3 gist_sync.py` | Open the arrow-key menu |
-| `python3 gist_sync.py auto` | Fetch missing gists and sync every change |
+| `python3 gist_sync.py auto` | Full scan, plan, confirm, sync |
+| `python3 gist_sync.py auto --dry-run` | Report and plan only, change nothing |
+| `python3 gist_sync.py auto --yes` | Run the plan without asking (automation) |
 | `python3 gist_sync.py setup [root]` | Choose or change the root |
 | `python3 gist_sync.py list` | List public and secret gists |
 | `python3 gist_sync.py clone` | Clone missing gists into the root |
 | `python3 gist_sync.py status` | Show status and naming problems |
-| `python3 gist_sync.py sync` | Sync linked gist folders |
+| `python3 gist_sync.py sync [name]` | Sync linked folders, or one named gist |
 | `python3 gist_sync.py create <folder>` | Create a gist from a folder in the root |
 | `python3 gist_sync.py --root <path> status` | Use another root for one run |
 | `python3 gist_sync.py --version` | Show the version |
@@ -197,15 +220,32 @@ Terminal output is English so it renders correctly in every terminal.
 
 ## Safety
 
+- **Nothing changes before you confirm the plan.** The scan and the
+  plan are read-only; execution starts only after your Enter (or an
+  explicit `--yes`).
+- Each item is rechecked right before it runs and verified after, so
+  a change made while you were reading the plan is never swept in.
+- If GitHub cannot be reached, the state is reported as
+  **blocked / unknown**, never as up to date.
+- Blocked states are named exactly: detached HEAD, a merge or rebase
+  in progress, two folders linked to the same gist, a gist deleted
+  on GitHub, a two-sided conflict, or a naming problem. Blocked
+  gists are never touched.
 - A failed push leaves the commit unpushed; the next sync retries it.
 - Website edits are pulled only as a clean fast-forward.
-- If a gist changed both locally and on GitHub, gist-sync stops for
-  that gist instead of guessing a merge.
+- Whitespace/line-ending-only changes are reported and left
+  uncommitted, so no junk commits are made.
 - Possible secret files and obvious token content are refused before
-  create or sync.
+  create or sync, including files in subfolders and secrets already
+  inside unpushed commits.
+- An interrupted create is detected on the next scan and offered as
+  a restore or relink action instead of getting stuck.
+- Delete defaults to No, and a local folder with uncommitted or
+  unpushed changes is never removed without an extra explicit
+  confirmation showing that state.
+- Two runs on the same root cannot race: a lock file stops the
+  second one with a clear message.
 - Symlinked gist folders are not followed.
-- Delete uses a fresh list from GitHub, defaults to No, and removes a
-  local folder only when its remote proves it belongs to that gist.
 
 ## Troubleshooting
 

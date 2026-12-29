@@ -1,6 +1,14 @@
-"""The commands: setup, list, clone, status, sync, create, auto."""
+"""The commands: setup, list, clone, status, sync, create, auto.
+
+Every command that can change something follows the same flow:
+scan, show the report and the plan, wait for explicit confirmation
+(or --yes), execute with a recheck before each item, and verify
+afterwards. --dry-run shows the report and plan and changes
+nothing. A lock file stops two runs racing on the same root.
+"""
 
 import shutil
+import sys
 from pathlib import Path
 
 from .config import (
@@ -11,36 +19,87 @@ from .config import (
     saved_root,
     validate_folder,
 )
+from .engine import (
+    RootLock,
+    execute_plan,
+    print_plan,
+    print_report,
+    scan_root,
+)
 from .github import (
     check_gh,
     check_git,
     fetch_gists,
     folder_name_for_gist,
-    is_standard_gist,
+    safe_folder_name,
 )
-from .gitutil import commit_count, is_whitespace_only, last_line, run, sync_counts
-from .local import (
-    gist_id_for_folder,
-    local_gist_map,
-    local_gists,
-    new_file_errors,
-    scan_for_secrets,
-    sync_one,
-    unlinked_folders,
-)
-from .model import (
-    base_name_from_files,
-    child_folders,
-    inspect_gist_folder,
-    loose_root_files,
-)
+from .gitutil import last_line, run
+from .local import gist_id_for_folder, local_gist_map, scan_for_secrets
+from .model import base_name_from_files, inspect_gist_folder
 from .output import error, fail, info, ok, skip
 from .ui import (
     ask_description,
     ask_public_or_secret,
     ask_yes_no,
+    confirm_plan,
     pick_from_list,
 )
+
+
+def _flags(args):
+    return bool(getattr(args, "yes", False)), bool(
+        getattr(args, "dry_run", False))
+
+
+def run_plan(scan, root, args, create_hook=None):
+    """Report -> plan -> confirm -> execute. Returns an exit code."""
+    yes, dry_run = _flags(args)
+    print_report(scan)
+    if not scan.actions:
+        if scan.blocked:
+            print("Nothing safe to run; fix the blocked items above.")
+            return 1
+        ok("Everything is up to date.")
+        return 0
+    if dry_run:
+        print_plan(scan.actions)
+        info("Dry run: nothing was changed.")
+        return 1 if scan.blocked else 0
+    if yes:
+        print_plan(scan.actions)
+        info("Running the plan (--yes).")
+    elif not confirm_plan(scan.actions, print_plan):
+        info("Cancelled. Nothing was changed.")
+        return 1 if scan.blocked else 0
+    failures = execute_plan(scan.actions, root, create_hook)
+    if failures or scan.blocked:
+        print(f"Done, with {failures} failure(s)"
+              + (f" and {len(scan.blocked)} blocked item(s)."
+                 if scan.blocked else "."))
+        return 1
+    ok("Done. Everything selected is synced and verified.")
+    return 0
+
+
+def _create_hook(args):
+    """Ask public/secret + description per new gist, then create it.
+
+    With --yes (automation) the safe defaults are used: secret gist,
+    no description. Returns the new gist id or None.
+    """
+    yes, _ = _flags(args)
+
+    def hook(action):
+        if yes:
+            secret, desc = True, ""
+        else:
+            secret = ask_public_or_secret()
+            desc = ask_description()
+        return create_gist_from_folder(
+            action.path, secret, desc, action.path.parent,
+            return_id=True)
+
+    return hook
 
 
 def cmd_setup(args):
@@ -60,11 +119,19 @@ def cmd_setup(args):
         return 1
     ok(f"Gists root set to: {root}")
     info("Each gist will live in its own folder inside that root.")
-    if check_gh() and check_git() and ask_yes_no(
-        "Fetch all your gists into this root now?", default=True
-    ):
-        return fetch_all_into_root(root)
+    yes, _ = _flags(args)
+    if check_gh() and check_git() and (
+            yes or ask_yes_no(
+                "Fetch all your gists into this root now?", default=True)):
+        return _with_lock(root, lambda: _clone_flow(args, root))
     return 0
+
+
+def _with_lock(root, fn):
+    with RootLock(root) as lock:
+        if lock is None:
+            return 1
+        return fn()
 
 
 def _language_label_for_files(files):
@@ -91,11 +158,7 @@ def _format_gist(gist):
 
 
 def cmd_list(args):
-    """List the logged-in user's gists, including secret gists.
-
-    Descriptions are not shown because they may contain Persian,
-    which does not render correctly in the terminal.
-    """
+    """List the logged-in user's gists, including secret gists."""
     if not check_gh():
         return 1
     gists = fetch_gists()
@@ -105,23 +168,18 @@ def cmd_list(args):
         info("No gists found.")
         return 0
     pick_from_list(
-        gists,
-        _format_gist,
-        title=f"Your gists ({len(gists)}):",
-        allow_pick=False,
-    )
+        gists, _format_gist,
+        title=f"Your gists ({len(gists)}):", allow_pick=False)
     return 0
 
 
-def clone_one_gist(gist, root, present=None):
-    """Clone one missing gist. Returns 'cloned', 'skipped', or 'failed'."""
+def clone_one_gist(gist, root, present=None, target_name=None):
+    """Clone one missing gist. Returns 'cloned', 'skipped', 'failed'."""
     present = present if present is not None else local_gist_map(root)
     if gist["id"] in present:
         skip(f"{present[gist['id']].name}: already exists")
         return "skipped"
-
-    suggested = folder_name_for_gist(gist)
-    target = root / suggested
+    target = Path(root) / (target_name or safe_folder_name(gist))
     if target.is_symlink():
         fail(f"{target.name}: refusing to clone into a symlink")
         return "failed"
@@ -129,12 +187,9 @@ def clone_one_gist(gist, root, present=None):
         if gist_id_for_folder(target) == gist["id"]:
             skip(f"{target.name}: already exists")
             return "skipped"
-        fail(
-            f"{target.name}: folder already exists but is not linked "
-            f"to this gist; nothing overwritten"
-        )
+        fail(f"{target.name}: folder already exists but is not linked "
+             "to this gist; nothing overwritten")
         return "failed"
-
     info(f"Cloning {target.name} ({gist['id']}) ...")
     code, _out, err = run(["gh", "gist", "clone", gist["id"], str(target)])
     if code != 0:
@@ -144,21 +199,14 @@ def clone_one_gist(gist, root, present=None):
     return "cloned"
 
 
-def fetch_all_into_root(root):
-    """Fetch every gist and clone the ones missing from root."""
+def _clone_flow(args, root):
     gists = fetch_gists()
     if gists is None:
         return 1
-    present = local_gist_map(root)
-    counts = {"cloned": 0, "skipped": 0, "failed": 0}
-    for gist in gists:
-        counts[clone_one_gist(gist, root, present)] += 1
-        present = local_gist_map(root)
-    print(
-        f"Done: {counts['cloned']} cloned, "
-        f"{counts['skipped']} skipped, {counts['failed']} failed."
-    )
-    return 1 if counts["failed"] else 0
+    scan = scan_root(root, gists, include_new=False)
+    scan.actions = [a for a in scan.actions
+                    if a.kind in ("clone", "relink", "restore")]
+    return run_plan(scan, root, args)
 
 
 def cmd_clone(args):
@@ -168,132 +216,46 @@ def cmd_clone(args):
     if root is None:
         return 1
     info(f"Using root: {root}")
-    return fetch_all_into_root(root)
-
-
-def _status_for_linked(path):
-    code, out, err = run(["git", "status", "--porcelain"], cwd=path)
-    if code != 0:
-        fail(f"{path.name}: could not check status. {last_line(err)}")
-        return False
-    changed = [line for line in out.splitlines() if line.strip()]
-    ahead, behind = sync_counts(path)
-    inspected = inspect_gist_folder(path)
-    language = f" [{inspected.language_label}]" if inspected.languages else ""
-    naming_errors = new_file_errors(path, changed)
-    unpushed_no_upstream = ahead is None and commit_count(path) > 0
-
-    if naming_errors:
-        print(f"[INVALID] {path.name}: new file naming needs fixing")
-        for message in naming_errors:
-            print(f"    {message}")
-
-    if (
-        not changed
-        and (ahead or 0) == 0
-        and (behind or 0) == 0
-        and not unpushed_no_upstream
-    ):
-        print(f"[CLEAN] {path.name}{language}")
-    else:
-        if changed:
-            print(
-                f"[CHANGED] {path.name}{language}: "
-                f"{len(changed)} file(s)"
-            )
-            for line in changed[:5]:
-                print(f"    {line.strip()}")
-            if len(changed) > 5:
-                print(f"    ... and {len(changed) - 5} more")
-        if ahead is None:
-            count = commit_count(path)
-            if count > 0:
-                print(
-                    f"[UNPUSHED] {path.name}: {count} commit(s) "
-                    "not pushed yet (no upstream)"
-                )
-            else:
-                print(f"[UNPUSHED] {path.name}: no upstream to compare")
-        elif ahead > 0:
-            print(f"[UNPUSHED] {path.name}: {ahead} commit(s) not pushed yet")
-        if (behind or 0) > 0:
-            print(
-                f"[BEHIND] {path.name}: {behind} commit(s) on GitHub, "
-                "run sync to pull them"
-            )
-    return not naming_errors
+    return _with_lock(root, lambda: _clone_flow(args, root))
 
 
 def cmd_status(args):
+    """Read-only report. Fetch failures show as blocked/unknown."""
     if not check_git():
         return 1
     root = resolve_root_dir(args)
     if root is None:
         return 1
     info(f"Using root: {root}")
-
-    folders = child_folders(root)
-    loose = loose_root_files(root)
-    if not folders and not loose:
-        info(f"No gist folders found in {root}.")
-        info("Run: python3 gist_sync.py clone")
-        return 0
-
-    healthy = True
-    linked = {path.resolve() for path in local_gists(root)}
-    for path in folders:
-        if path.resolve() in linked:
-            healthy = _status_for_linked(path) and healthy
-            continue
-        inspected = inspect_gist_folder(path)
-        if inspected.valid:
-            print(f"[NEW] {path.name} [{inspected.language_label}]: not created yet")
-        else:
-            healthy = False
-            print(f"[INVALID] {path.name}")
-            for message in inspected.errors:
-                print(f"    {message}")
-
-    for path in loose:
-        healthy = False
-        print(
-            f"[MISPLACED] {path.name}: move it into its own folder "
-            "inside the root"
-        )
-    return 0 if healthy else 1
+    gists = fetch_gists() if check_gh() else None
+    if gists is None:
+        info("GitHub list unavailable: orphan and missing-gist "
+             "checks were skipped, local state is shown as-is.")
+    scan = scan_root(root, gists)
+    print_report(scan)
+    return 1 if scan.blocked else 0
 
 
 def cmd_sync(args):
+    """Sync linked folders (all, or one named folder)."""
     if not check_git():
         return 1
     root = resolve_root_dir(args)
     if root is None:
         return 1
     info(f"Using root: {root}")
+    only = getattr(args, "name", None)
 
-    counts = {"ok": 0, "skip": 0, "fail": 0}
-    for path in local_gists(root):
-        counts[sync_one(path)] += 1
+    def flow():
+        gists = fetch_gists() if check_gh() else None
+        scan = scan_root(root, gists, include_new=False, only_name=only)
+        if only and not (scan.actions or scan.blocked
+                         or scan.up_to_date or scan.notes):
+            error(f"No gist folder named {only!r} in the root.")
+            return 1
+        return run_plan(scan, root, args)
 
-    problems = 0
-    for path in unlinked_folders(root):
-        inspected = inspect_gist_folder(path)
-        if inspected.valid:
-            info(f"{path.name}: new gist folder, run auto or create to publish it")
-        else:
-            problems += 1
-            fail(f"{path.name}: invalid gist folder")
-            for message in inspected.errors:
-                error(f"  {message}")
-    for path in loose_root_files(root):
-        problems += 1
-        fail(f"{path.name}: file is directly in the root; move it into its own folder")
-
-    print(
-        f"Done: {counts['ok']} synced, "
-        f"{counts['skip']} skipped, {counts['fail'] + problems} failed."
-    )
-    return 1 if counts["fail"] or problems else 0
+    return _with_lock(root, flow)
 
 
 def _move_back(moved_aside, source_folder):
@@ -304,62 +266,61 @@ def _move_back(moved_aside, source_folder):
         pass
 
 
-def create_gist_from_folder(folder, secret, desc, root):
+def create_gist_from_folder(folder, secret, desc, root, return_id=False):
     """Create a gist from one valid unlinked folder inside root.
 
     The folder is moved aside before anything is created on GitHub,
     then the new gist is cloned back under the same folder name.
-    On failure the original folder is restored.
+    On failure the original folder is restored; if the gist was
+    created but the clone failed, the next scan offers a relink
+    instead of leaving the folder stuck.
     """
     folder = Path(folder)
     root = Path(root)
+
+    def done(code, gist_id=None):
+        return gist_id if return_id else code
+
     if folder.parent.resolve() != root.resolve():
         error("A new gist folder must be directly inside the root folder.")
-        return 1
+        return done(1)
     if (folder / ".git").exists():
         error(f"{folder.name}: already linked to a gist")
-        return 1
+        return done(1)
     inspected = inspect_gist_folder(folder)
     if not inspected.valid:
         fail(f"{folder.name}: invalid gist folder")
         for message in inspected.errors:
             error(f"  {message}")
-        return 1
+        return done(1)
     hits = scan_for_secrets(inspected.files)
     if hits:
-        error(
-            "Refusing to publish possible secret file(s): "
-            f"{', '.join(hits)}. Remove them first."
-        )
-        return 1
+        error("Refusing to publish possible secret file(s): "
+              f"{', '.join(hits)}. Remove them first.")
+        return done(1)
 
     moved_aside = root / (".gist-sync-tmp-" + folder.name)
     if moved_aside.exists():
-        if (moved_aside / ".gist-sync-marker").is_file():
-            shutil.rmtree(moved_aside, ignore_errors=True)
-        else:
-            error(
-                f"Folder {moved_aside.name} already exists and is not "
-                "ours; move it away first."
-            )
-            return 1
+        if (moved_aside / ".gist-sync-marker").is_file() \
+                and not folder.exists():
+            error(f"{moved_aside.name} is left over from an interrupted "
+                  "create; run auto to restore it first.")
+            return done(1)
+        error(f"Folder {moved_aside.name} already exists; "
+              "move it away first.")
+        return done(1)
     try:
         folder.rename(moved_aside)
         (moved_aside / ".gist-sync-marker").write_text(
-            "gist-sync\n", encoding="utf-8"
-        )
+            "gist-sync\n", encoding="utf-8")
     except OSError as exc:
         error(f"Could not move the folder aside: {exc}")
-        return 1
+        return done(1)
 
     files = [moved_aside / path.name for path in inspected.files]
-    cmd = [
-        "gh", "gist", "create",
-        *(
-            ("./" + str(path)) if str(path).startswith("-") else str(path)
-            for path in files
-        ),
-    ]
+    cmd = ["gh", "gist", "create",
+           *(("./" + str(p)) if str(p).startswith("-") else str(p)
+             for p in files)]
     if not secret:
         cmd.append("--public")
     if desc:
@@ -368,7 +329,7 @@ def create_gist_from_folder(folder, secret, desc, root):
     if code != 0:
         fail(f"Could not create gist. {last_line(err)}")
         _move_back(moved_aside, folder)
-        return 1
+        return done(1)
 
     url = out.strip().splitlines()[-1].strip() if out.strip() else ""
     gist_id = url.rstrip("/").split("/")[-1] if url else ""
@@ -376,18 +337,19 @@ def create_gist_from_folder(folder, secret, desc, root):
     if not gist_id:
         fail("GitHub did not return a gist id; local folder restored.")
         _move_back(moved_aside, folder)
-        return 1
+        return done(1)
 
     code, _out, err = run(["gh", "gist", "clone", gist_id, str(folder)])
     if code != 0:
         fail(f"Created on GitHub, but clone failed. {last_line(err)}")
-        info("Run: python3 gist_sync.py clone  to fetch it locally.")
+        info("Your files are restored locally; run auto and choose "
+             "the relink action to connect this folder to its gist.")
         _move_back(moved_aside, folder)
-        return 1
+        return done(1, gist_id if return_id else None)
 
     shutil.rmtree(moved_aside, ignore_errors=True)
     ok(f"Cloned locally to: {folder}")
-    return 0
+    return done(0, gist_id)
 
 
 def _resolve_create_folder(value, root):
@@ -409,147 +371,45 @@ def cmd_create(args):
     if not check_gh() or not check_git():
         return 1
     info(f"Using root: {root}")
-    return create_gist_from_folder(folder, args.secret, args.desc, root)
+    inspected = inspect_gist_folder(folder)
+    if not inspected.valid:
+        fail(f"{folder.name}: invalid gist folder")
+        for message in inspected.errors:
+            error(f"  {message}")
+        return 1
+    yes, dry_run = _flags(args)
+    if dry_run:
+        info(f"Dry run: would create a gist from {folder.name}/. "
+             "Nothing was changed.")
+        return 0
+    if not yes and not ask_yes_no(
+            f"Create a new {'secret' if args.secret else 'public'} "
+            f"gist from {folder.name}/?", default=True):
+        info("Cancelled. Nothing was changed.")
+        return 0
+
+    def flow():
+        result = create_gist_from_folder(
+            folder, args.secret, args.desc, root)
+        return result
+
+    return _with_lock(root, flow)
 
 
 def cmd_auto(args):
-    """Detect missing, changed, new, and invalid gist folders.
-
-    Missing gists are cloned, linked folders are synced, and valid
-    new folders are offered for creation. Invalid folders and loose
-    root files are reported clearly and never guessed or renamed.
-    """
+    """Full scan: missing, changed, new, blocked. Confirm, then run."""
     if not check_gh() or not check_git():
         return 1
     root = resolve_root_dir(args)
     if root is None:
         return 1
     info(f"Using root: {root}")
-    gists = fetch_gists()
-    if gists is None:
-        return 1
 
-    present = local_gist_map(root)
-    missing = [gist for gist in gists if gist["id"] not in present]
-
-    changed = []
-    for path in local_gists(root):
-        code, out, err = run(["git", "status", "--porcelain"], cwd=path)
-        if code != 0:
-            fail(f"{path.name}: could not check status. {last_line(err)}")
-            continue
-        lines = [line for line in out.splitlines() if line.strip()]
-        ahead, behind = sync_counts(path)
-        if lines or ahead is None or (ahead or 0) > 0 or (behind or 0) > 0:
-            changed.append(
-                {
-                    "path": path,
-                    "lines": lines,
-                    "ahead": ahead,
-                    "behind": behind,
-                    "ws_only": bool(lines) and is_whitespace_only(path, lines),
-                    "naming_errors": new_file_errors(path, lines),
-                }
-            )
-
-    new_folders = []
-    invalid_folders = []
-    missing_names = {folder_name_for_gist(gist) for gist in missing}
-    for path in unlinked_folders(root):
-        inspected = inspect_gist_folder(path)
-        if path.name in missing_names:
-            invalid_folders.append(
-                (
-                    inspected,
-                    "folder exists but is not linked to the matching gist",
-                )
-            )
-        elif inspected.valid:
-            new_folders.append(inspected)
-        else:
-            invalid_folders.append((inspected, None))
-    loose = loose_root_files(root)
-
-    if not missing and not changed and not new_folders:
-        if invalid_folders or loose:
-            print("Found problems:")
-            for inspected, reason in invalid_folders:
-                print(f"  {inspected.name}/: invalid gist folder")
-                if reason:
-                    print(f"    {reason}")
-                for message in inspected.errors:
-                    print(f"    {message}")
-            for path in loose:
-                print(
-                    f"  {path.name}: file is directly in the root; "
-                    "move it into its own folder"
-                )
+    def flow():
+        gists = fetch_gists()
+        if gists is None:
             return 1
-        ok("Everything is up to date.")
-        return 0
+        scan = scan_root(root, gists)
+        return run_plan(scan, root, args, _create_hook(args))
 
-    print("Found:")
-    for gist in missing:
-        print(f"  {folder_name_for_gist(gist)}: missing locally, will be cloned")
-    for item in changed:
-        parts = []
-        if item["lines"]:
-            names = [line[3:].strip() for line in item["lines"]]
-            shown = ", ".join(names[:5])
-            if len(names) > 5:
-                shown += f", ... and {len(names) - 5} more"
-            label = f"{len(names)} file(s) changed: {shown}"
-            if item["ws_only"]:
-                label += " (line endings/whitespace only)"
-            parts.append(label)
-        if (item["ahead"] or 0) > 0:
-            parts.append(f"{item['ahead']} commit(s) not pushed yet")
-        if item["ahead"] is None:
-            parts.append("no upstream to compare")
-        if (item["behind"] or 0) > 0:
-            parts.append(f"{item['behind']} update(s) to pull from GitHub")
-        print(f"  {item['path'].name}: {'; '.join(parts)}")
-        for message in item["naming_errors"]:
-            print(f"    {message}")
-    for inspected in new_folders:
-        print(
-            f"  {inspected.name}/ [{inspected.language_label}]: "
-            "new gist folder, not created yet"
-        )
-    for inspected, reason in invalid_folders:
-        print(f"  {inspected.name}/: invalid gist folder, will be skipped")
-        if reason:
-            print(f"    {reason}")
-        for message in inspected.errors:
-            print(f"    {message}")
-    for path in loose:
-        print(
-            f"  {path.name}: file is directly in the root; "
-            "move it into its own folder"
-        )
-
-    failed = len(invalid_folders) + len(loose)
-    present = local_gist_map(root)
-    for gist in missing:
-        if clone_one_gist(gist, root, present) == "failed":
-            failed += 1
-        present = local_gist_map(root)
-    for item in changed:
-        if sync_one(item["path"]) == "fail":
-            failed += 1
-    for inspected in new_folders:
-        if not ask_yes_no(
-            f"Create a new gist from {inspected.name}/?", default=True
-        ):
-            skip(f"{inspected.name}: skipped")
-            continue
-        secret = ask_public_or_secret()
-        desc = ask_description()
-        if create_gist_from_folder(inspected.path, secret, desc, root) != 0:
-            failed += 1
-
-    if failed:
-        print(f"Done, with {failed} failure(s).")
-        return 1
-    ok("Done.")
-    return 0
+    return _with_lock(root, flow)

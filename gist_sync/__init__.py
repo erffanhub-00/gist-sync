@@ -7,11 +7,12 @@ One module per job:
 - config: the saved root folder choice
 - gitutil: running git and reading its answers
 - github: talking to GitHub through the `gh` CLI
-- local: linked gist folders and syncing one of them
+- local: linked gist folders, secret scanning
+- engine: scan -> plan -> confirm -> execute -> verify, root lock
 - ui: menus, prompts, and paged lists
 - commands: setup, list, clone, status, sync, create, auto
 - menu: the arrow-key menu
 - cli: argument parsing and the entry point
 """
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"

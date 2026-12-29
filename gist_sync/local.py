@@ -217,3 +217,26 @@ __all__ = [
     "sync_one",
     "unlinked_folders",
 ]
+
+
+def scan_unpushed(path):
+    """Possible secrets inside commits that have not been pushed yet.
+
+    Checks the file names in the unpushed range and scans the diff
+    text for obvious secret patterns, so a secret committed earlier
+    cannot slip out on a later push-only run.
+    """
+    code, out, _ = run(
+        ["git", "diff", "--name-only", "@{u}..HEAD"], cwd=path)
+    if code != 0:
+        code, out, _ = run(
+            ["git", "diff", "--name-only",
+             "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "HEAD"], cwd=path)
+    hits = [name for name in out.splitlines()
+            if name.strip() and _SECRET_NAME_RE.search(Path(name).name)]
+    code, diff, _ = run(["git", "log", "-p", "@{u}..HEAD"], cwd=path)
+    if code != 0:
+        code, diff, _ = run(["git", "log", "-p", "HEAD"], cwd=path)
+    if code == 0 and _SECRET_CONTENT_RE.search(diff[:2_000_000]):
+        hits.append("unpushed commit content")
+    return hits

@@ -28,23 +28,63 @@ def _flush_stdin():
 def ask_yes_no(question, default=True):
     """Ask a yes/no question. Enter accepts the default.
 
-    Returns the default when there is no terminal to ask in,
-    so the program never hangs waiting for input.
+    Safety rules: with no terminal to ask in, the answer is always
+    No, so automation can never confirm anything by accident (use
+    --yes to opt in explicitly). An unrecognized answer is asked
+    again, never silently treated as Yes.
     """
     if not sys.stdin.isatty():
-        return default
-    hint = "[Y/n]" if default else "[y/N]"
-    try:
-        answer = input(f"{question} {hint} ").strip().lower()
-    except EOFError:
-        return default
-    if not answer:
-        return default
-    if answer in ("y", "yes"):
-        return True
-    if answer in ("n", "no"):
         return False
-    return default
+    hint = "[Y/n]" if default else "[y/N]"
+    for _ in range(3):
+        try:
+            answer = input(f"{question} {hint} ").strip().lower()
+        except EOFError:
+            return False
+        if not answer:
+            return default
+        if answer in ("y", "yes"):
+            return True
+        if answer in ("n", "no"):
+            return False
+        print("Please answer y or n.")
+    return False
+
+
+def confirm_plan(actions, print_plan):
+    """Show the plan; let the user toggle items, then confirm.
+
+    Returns True only on an explicit Enter/y after the final plan
+    was shown. Numbers toggle items (for example: 2 4), q cancels.
+    With no terminal, returns False; automation must pass --yes.
+    """
+    print_plan(actions)
+    if not sys.stdin.isatty():
+        return False
+    first = True
+    while True:
+        if not first:
+            print_plan(actions)
+        first = False
+        try:
+            answer = input(
+                "Enter = run this plan, numbers = toggle items "
+                "(e.g. 2 4), q = cancel: "
+            ).strip().lower()
+        except EOFError:
+            return False
+        if answer in ("", "y", "yes"):
+            return any(a.selected for a in actions)
+        if answer in ("q", "n", "no"):
+            return False
+        numbers = answer.replace(",", " ").split()
+        if all(n.isdigit() and 1 <= int(n) <= len(actions)
+               for n in numbers):
+            for n in numbers:
+                action = actions[int(n) - 1]
+                action.selected = not action.selected
+            continue
+        print("Type item numbers to toggle, Enter to run, or q to cancel.")
 
 
 def ask_public_or_secret():

@@ -13,7 +13,19 @@ from pathlib import Path
 from .output import error, info
 
 DEFAULT_ROOT = Path.home() / "gists"
-CONFIG_PATH = Path.home() / ".config" / "gist-sync" / "config.json"
+LEGACY_CONFIG_PATH = Path.home() / ".config" / "gist-sync" / "config.json"
+
+
+def config_path():
+    """Where settings live: %APPDATA% on Windows, ~/.config elsewhere."""
+    if sys.platform == "win32":
+        appdata = os.environ.get("APPDATA")
+        base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
+        return base / "gist-sync" / "config.json"
+    return LEGACY_CONFIG_PATH
+
+
+CONFIG_PATH = LEGACY_CONFIG_PATH  # compatibility for older callers
 
 
 def expand_folder(text):
@@ -23,15 +35,21 @@ def expand_folder(text):
 
 def load_config():
     """Saved settings, or {} when missing or unreadable."""
-    try:
-        data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {}
-    except (OSError, json.JSONDecodeError):
-        error(f"Could not read saved settings in {CONFIG_PATH}. Ignoring it.")
-        error("Run: python3 gist_sync.py setup  to choose the root again.")
-        return {}
-    return data if isinstance(data, dict) else {}
+    # The current location wins; the old ~/.config location is still
+    # read so an existing setup keeps working after upgrading.
+    for candidate in (config_path(), LEGACY_CONFIG_PATH):
+        try:
+            data = json.loads(candidate.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            continue
+        except (OSError, json.JSONDecodeError):
+            error(f"Could not read saved settings in {candidate}. "
+                  "Ignoring it.")
+            error("Run: python3 gist_sync.py setup  to choose the "
+                  "root again.")
+            return {}
+        return data if isinstance(data, dict) else {}
+    return {}
 
 
 def saved_root():
@@ -41,16 +59,17 @@ def saved_root():
 
 def save_config(root):
     """Save the chosen root. Returns True on success."""
+    target = config_path()
     try:
-        CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        CONFIG_PATH.write_text(
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
             json.dumps(
                 {"root_dir": str(root), "base_dir": str(root)}, indent=2
             ) + "\n",
             encoding="utf-8",
         )
     except OSError as exc:
-        error(f"Could not save settings to {CONFIG_PATH}: {exc}")
+        error(f"Could not save settings to {target}: {exc}")
         return False
     return True
 
@@ -87,7 +106,7 @@ def resolve_root_dir(args):
         root = expand_folder(override)
         return root if validate_folder(root) else None
 
-    had_config_file = CONFIG_PATH.exists()
+    had_config_file = config_path().exists() or LEGACY_CONFIG_PATH.exists()
     saved = saved_root()
     if saved:
         root = expand_folder(saved)
