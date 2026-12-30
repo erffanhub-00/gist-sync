@@ -25,6 +25,6 @@ jobs:
           GOOS=darwin GOARCH=arm64 go build -o dist/gist-sync-macos-arm64 .
           GOOS=darwin GOARCH=amd64 go build -o dist/gist-sync-macos-amd64 .
       - name: Publish release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: dist/*
