@@ -66,9 +66,12 @@ sign-in is read in memory for the GitHub API calls and wiped after.
 
 Run `gist-sync` with no arguments. If you used an older version, your
 saved root is adopted automatically and shown in the header. On a
-fresh start you pick the root folder (suggested: `~/gists`, or the
-folder you are standing in when it already holds gist folders) with a
-live preview of what will happen there. Then the scan report opens.
+fresh start the root picker opens with a suggested folder already
+filled in (usually `~/gists`, or the folder you are standing in when
+it already holds gist folders) — press `Enter` to accept it, `Tab`
+to cycle other suggestions, or type/paste your own path (`Ctrl+V`
+and right-click paste work). A live preview shows what will happen
+there before anything is created. Then the scan report opens.
 
 ## Daily use
 
@@ -79,16 +82,16 @@ The menu opens with the scan report already shown:
 | Sync all | Plan for everything ready; confirm, then run |
 | Sync one gist | Pick one folder, sync only that |
 | Gist details | Branch, ahead/behind, changed files with +/-, diff, commits, actions |
-| Create new gist | Publish a new folder from the root |
+| Create new gist | Name it in the app; folder and starter file are made for you, then publish |
 | Delete a gist | Delete on GitHub; a dirty local folder is protected |
-| List gists | Every gist on your account |
-| Refresh report | Scan again, change nothing |
+| Open root folder | Show the gists root in your file manager |
 | Change root | Pick another root; nothing is moved unless you confirm |
 | About / Exit | |
 
 Keys: `↑↓` choose, `1`–`9` jump, `Enter` open, `Space` tick/untick in
 a plan, `e` edit the commit message, `d` gist details, `r` rescan,
-mouse click and wheel work everywhere, `Esc` goes back changing
+`o` open in browser, `y` copy link, `f` open folder, mouse click
+and wheel work everywhere, `Esc` goes back changing
 nothing, `q` quits.
 
 In **Gist details** you see exactly what changed, file by file, with
@@ -117,11 +120,16 @@ non-interactive run never confirms anything by itself.
 
 ## Creating a new gist
 
-1. Make a folder inside the root, for example `useful-links/`.
-2. Put `useful-links-fa.md` and/or `useful-links-en.md` inside it.
-3. Choose **Create new gist** (or run Sync all). Pick public or
-   secret (secret is the safe default), add a description if you
-   want, confirm.
+Choose **Create new gist** and name it in the app: pick the fa/en
+files, public or secret (secret is the safe default), and a
+description if you want. gist-sync creates the folder and starter
+file(s) for you, then you can open the file in your editor and
+publish now or later.
+
+Already have the files? Make a folder inside the root yourself, for
+example `useful-links/` with `useful-links-fa.md` and/or
+`useful-links-en.md` inside, then choose **Create new gist** (or run
+Sync all) and confirm.
 
 Invalid folder or file names are reported exactly, with the fix —
 gist-sync never guesses or renames your files.
@@ -149,7 +157,7 @@ gist-sync never guesses or renames your files.
 - **"No saved GitHub sign-in was found"** — sign in once with git
   (clone a private repo) so the credential helper stores it.
 - **Blocked items** — the report says exactly why and what to do.
-  Fix that one thing, then Refresh report.
+  Fix that one thing, then press `r` to rescan.
 - **Changed both here and on GitHub** — compare the folder with the
   gist on GitHub, keep the version you want, then scan again.
 - **Root on a missing drive** — plug the drive in, or Change root.

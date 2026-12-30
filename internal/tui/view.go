@@ -106,6 +106,10 @@ func (m Model) View() string {
 		v = m.pickView()
 	case stCreateForm:
 		v = m.createFormView()
+	case stNewGist:
+		v = m.newGistView()
+	case stNewGistDone:
+		v = m.newGistDoneView()
 	case stDeleteConfirm:
 		v = m.deleteView()
 	case stAbout:
@@ -248,17 +252,31 @@ func (m Model) rootView() string {
 	w := min(m.width, 84)
 	inner := w - 4
 	var lines []string
-	intro := "Type the root folder that holds every gist folder, for example E:\\gists — then press Enter to save it and scan."
+	intro := "The current root is filled in below. Press Enter to keep it, Tab for other suggestions, or type/paste another path (Ctrl+V works)."
 	if m.needSetup {
-		intro = "Welcome to gist-sync. Choose one root folder: each gist will live in its own folder inside it, with files named <folder>-fa.md and/or <folder>-en.md. Press Enter to save and scan."
+		intro = "Welcome to gist-sync. A suggested root folder is already filled in below — just press Enter to use it. Each gist will live in its own folder inside it, with files named <folder>-fa.md and/or <folder>-en.md. Or press Tab for other suggestions, or type/paste your own path (Ctrl+V works)."
 	}
 	lines = append(lines, wrapLine(intro, inner)...)
 	lines = append(lines, "")
 	input := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(accent).
-		Padding(0, 1).Width(inner - 2).Render(m.input + "▌")
+		Padding(0, 1).Width(inner - 2).Render(m.renderInput(inner - 6))
 	lines = append(lines, strings.Split(input, "\n")...)
+	if len(m.suggestions) > 1 {
+		lines = append(lines, dimStyle.Render("Suggestions (Tab to cycle):"))
+		for i, s := range m.suggestions {
+			mark := "  "
+			style := dimStyle
+			if i == m.suggestIdx && cleanPathInput(m.input) == s.path {
+				mark = "❯ "
+				style = boldSt(cyan)
+			}
+			lines = append(lines, style.Render(truncate(mark+s.path+"  ("+s.label+")", inner)))
+		}
+	}
 	lines = append(lines, "")
-	if status, err := core.CheckRoot(core.ExpandFolder(m.input)); err != nil {
+	if cleanPathInput(m.input) == "" {
+		lines = append(lines, errStyle.Render("⚠ Type or paste a folder path, or press Tab to pick a suggestion."))
+	} else if status, err := core.CheckRoot(core.ExpandFolder(cleanPathInput(m.input))); err != nil {
 		for _, l := range wrapLine("⚠ "+err.Error(), inner) {
 			lines = append(lines, errStyle.Render(l))
 		}
@@ -281,7 +299,8 @@ func (m Model) rootView() string {
 	}
 	box := panel("Gists root folder", accent, lines, w)
 	return lipgloss.Place(m.width, m.height-1, lipgloss.Center, lipgloss.Center, box) +
-		"\n" + footer(m.width, keyChip("Enter", "save + scan"), keyChip("Esc", "back"))
+		"\n" + footer(m.width, keyChip("Enter", "save + scan"), keyChip("Tab", "suggestions"),
+		keyChip("Ctrl+V", "paste"), keyChip("Esc", "back"))
 }
 
 // reportLines builds the colored section panels as scrollable lines.
@@ -368,8 +387,15 @@ func (m Model) menuLayout() (headerH, reportH, menuTop int) {
 	}
 	footH := lipgloss.Height(m.menuFooter())
 	reportH = m.height - headerH - menuH - msgH - footH
-	if reportH < 5 {
-		reportH = 5
+	if m.scan != nil {
+		// Size the report to its content: no empty void pushing
+		// the menu to the bottom when everything is up to date.
+		if needed := len(m.reportLines()) + 2; needed < reportH {
+			reportH = needed
+		}
+	}
+	if reportH < 3 {
+		reportH = 3
 	}
 	menuTop = headerH + reportH + msgH
 	return
@@ -432,23 +458,21 @@ func (m Model) menuRow(i int, item menuItem) string {
 	if i == m.menuIdx {
 		arrow = "❯ "
 	}
-	title := fmt.Sprintf("%-15s", item.title)
-	desc := item.desc
-	if !item.enabled {
-		desc += "  (unavailable)"
-	}
-	plain := arrow + num + " " + title + " " + desc
+	title := fmt.Sprintf("%-16s", item.title)
+	plain := arrow + num + " " + title + " " + item.desc
 	if lipgloss.Width(plain) > inner {
 		plain = truncate(plain, inner)
 	}
-	if i == m.menuIdx {
+	if i == m.menuIdx && item.enabled {
 		return lipgloss.NewStyle().Background(selBg).Foreground(textC).Bold(true).
 			Width(inner).Render(plain)
 	}
 	if !item.enabled {
+		// Clearly unavailable (dim, no highlight bar) but aligned
+		// exactly like every other row; desc says why in plain words.
 		return dimStyle.Render(plain)
 	}
-	return boldSt(accent).Render(num) + " " + boldSt(textC).Render(title) + " " + dimStyle.Render(desc)
+	return arrow + boldSt(accent).Render(num) + " " + boldSt(textC).Render(title) + " " + dimStyle.Render(item.desc)
 }
 
 // planRowLines renders each plan row as wrapped lines (pure layout,
@@ -666,9 +690,12 @@ func (m Model) pickView() string {
 		body = append(body, "")
 	}
 	b.WriteString(panel(m.pickTitle, accent, body, m.width) + "\n")
-	b.WriteString(footer(m.width,
-		keyChip("↑↓", "choose"), keyChip("Enter", "open"),
-		keyChip("wheel/PgDn", "scroll"), keyChip("Esc", "back")))
+	chips := []string{keyChip("↑↓", "choose"), keyChip("Enter", "open")}
+	if len(m.pick) > 0 && m.pick[m.pickIdx].gist != nil {
+		chips = append(chips, keyChip("o", "open in browser"), keyChip("y", "copy link"))
+	}
+	chips = append(chips, keyChip("Esc", "back"))
+	b.WriteString(footer(m.width, chips...))
 	return b.String()
 }
 
@@ -681,7 +708,11 @@ func (m Model) createFormView() string {
 		vis = "public (listed on your GitHub profile)"
 	}
 	visLine := "Visibility: " + vis
-	descLine := "Description (English, optional): " + m.formDesc + "▌"
+	descShown := truncate(m.formDesc, max(10, inner-38))
+	if m.formFocusDesc {
+		descShown = m.renderInput(max(10, inner-38))
+	}
+	descLine := "Description (English, optional): " + descShown
 	if !m.formFocusDesc {
 		visLine = "❯ " + visLine + "   [Space] switch"
 		descLine = "  " + descLine
@@ -703,7 +734,7 @@ func (m Model) createFormView() string {
 	box := panel("Create new gist", magenta, lines, w)
 	return lipgloss.Place(m.width, m.height-1, lipgloss.Center, lipgloss.Center, box) +
 		"\n" + footer(m.width,
-		keyChip("Tab", "switch field"), keyChip("Space", "public/secret"),
+		keyChip("Tab", "switch field"), keyChip("Space", "public/secret"), keyChip("Ctrl+V", "paste"),
 		keyChip("Enter", "create"), keyChip("Esc", "cancel"))
 }
 
@@ -748,16 +779,33 @@ func (m Model) aboutView() string {
 	var b strings.Builder
 	b.WriteString(m.header() + "\n")
 	inner := m.width - 4
+	ready, blocked, up := 0, 0, 0
+	account := "not checked"
+	if m.scan != nil {
+		ready, blocked, up = len(m.scan.Actions), len(m.scan.Blocked), len(m.scan.UpToDate)
+		if m.scan.GitHubOK {
+			account = m.scan.Account
+		}
+	}
 	lines := []string{
 		boldSt(accent).Render("gist-sync " + m.version),
 		"",
+		"Root:    " + m.root,
+		"GitHub:  " + account,
+		fmt.Sprintf("Now:     %d up to date · %d ready · %d need attention", up, ready, blocked),
+		"",
 	}
 	for _, l := range []string{
-		"Manage all your GitHub Gists from one root folder. Each gist lives in its own folder, with files named <folder>-fa.md and/or <folder>-en.md.",
-		"",
-		"How it works: scan first, report, plan, your confirmation, then execute with a recheck before each item and verification after. Nothing changes before you approve a plan. Blocked or unknown items are never touched.",
-		"",
+		"Each gist lives in its own folder inside the root, with files named <folder>-fa.md and/or <folder>-en.md.",
+		"How it works: scan first, report, plan, your confirmation, then execute with a recheck before each item and verification after. Nothing changes before you approve a plan.",
 		"Your GitHub sign-in is read from git's credential helper in memory only. No token is stored, logged, or put in a URL.",
+		"",
+		"Shortcuts",
+		"  ↑↓ / mouse   choose        Enter   open / confirm",
+		"  1-9          jump          Space   tick in a plan",
+		"  r            rescan        d       gist details",
+		"  o / y / f    open in browser / copy link / open folder",
+		"  Esc          back, changing nothing     q   quit",
 		"",
 		"About Me",
 		"  Erffan_hub",
@@ -772,14 +820,13 @@ func (m Model) aboutView() string {
 	if avail < 3 {
 		avail = 3
 	}
+	if len(lines) < avail {
+		avail = len(lines) // panel sizes to content, no empty void
+	}
 	start := min(m.scroll, max(0, len(lines)-avail))
 	end := min(len(lines), start+avail)
-	body := append([]string{}, lines[start:end]...)
-	for len(body) < avail {
-		body = append(body, "")
-	}
-	b.WriteString(panel("About", accent, body, m.width) + "\n")
-	b.WriteString(footer(m.width, keyChip("Esc", "back"), keyChip("q", "back")))
+	b.WriteString(panel("About", accent, lines[start:end], m.width) + "\n")
+	b.WriteString(footer(m.width, keyChip("Esc/q", "back")))
 	return b.String()
 }
 
@@ -831,7 +878,7 @@ func (m Model) resultsView() string {
 		b.WriteString(footer(m.width, keyChip("Esc", "stop safely")))
 	} else {
 		b.WriteString(footer(m.width,
-			keyChip("Enter", "scan again"), keyChip("q", "quit")))
+			keyChip("Enter/r", "scan again"), keyChip("q", "quit")))
 	}
 	return b.String()
 }
@@ -923,7 +970,11 @@ func (m Model) detailView() string {
 		}
 	}
 	headerH := lipgloss.Height(m.header())
-	avail := m.height - headerH - 3
+	foot := footer(m.width,
+		keyChip("s", "sync"), keyChip("u", "push"), keyChip("o", "browser"),
+		keyChip("y", "copy link"), keyChip("f", "folder"), keyChip("x", "delete"),
+		keyChip("Tab", "diff"), keyChip("Esc", "back"))
+	avail := m.height - headerH - lipgloss.Height(foot) - 2
 	if m.msg != "" {
 		avail -= len(wrapLine(m.msg, m.width))
 	}
@@ -985,10 +1036,7 @@ func (m Model) detailView() string {
 			b.WriteString(errStyle.Render(l) + "\n")
 		}
 	}
-	b.WriteString(footer(m.width,
-		keyChip("s", "sync this"), keyChip("p", "pull"), keyChip("u", "push"),
-		keyChip("e", "commit message"), keyChip("x", "delete"),
-		keyChip("Tab", "diff scroll"), keyChip("Esc", "back")))
+	b.WriteString(foot)
 	return b.String()
 }
 
@@ -998,11 +1046,12 @@ func (m Model) editMessageView() string {
 	lines := wrapLine("Commit message for the ticked changes. Exactly this message will be used; nothing else is committed.", inner)
 	lines = append(lines, "")
 	input := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(accent).
-		Padding(0, 1).Width(inner - 2).Render(m.input + "▌")
+		Padding(0, 1).Width(inner - 2).Render(m.renderInput(inner - 6))
 	lines = append(lines, strings.Split(input, "\n")...)
 	box := panel("Edit commit message", accent, lines, w)
 	return lipgloss.Place(m.width, m.height-1, lipgloss.Center, lipgloss.Center, box) +
-		"\n" + footer(m.width, keyChip("Enter", "use this message"), keyChip("Esc", "keep the shown message"))
+		"\n" + footer(m.width, keyChip("Enter", "use this message"), keyChip("Ctrl+V", "paste"),
+		keyChip("Esc", "keep the shown message"))
 }
 
 func (m Model) moveRootView() string {
@@ -1036,4 +1085,99 @@ func (m Model) loadingView() string {
 	box := panel("◆ gist-sync", accent, lines, w)
 	return lipgloss.Place(m.width, m.height-1, lipgloss.Center, lipgloss.Center, box) +
 		"\n" + footer(m.width, keyChip("Esc", "back"))
+}
+
+func (m Model) newGistView() string {
+	w := min(m.width, 84)
+	inner := w - 4
+	name := strings.TrimSpace(m.newName)
+	problem := m.newGistProblem()
+	lang := func(on bool, label string) string {
+		box := "[ ]"
+		if on {
+			box = "[x]"
+		}
+		return box + " " + label
+	}
+	vis := "secret (only people with the link can see it)"
+	if !m.newSecret {
+		vis = "public (listed on your GitHub profile)"
+	}
+	nameShown := m.newName
+	if m.newFocus == 0 {
+		nameShown = m.renderInput(max(10, inner-20))
+	}
+	descShown := m.newDesc
+	if m.newFocus == 3 {
+		descShown = m.renderInput(max(10, inner-20))
+	}
+	rows := []string{
+		"Name:        " + nameShown,
+		"Files:       " + lang(m.newFA, "fa (f)") + "   " + lang(m.newEN, "en (e)"),
+		"Visibility:  " + vis + "   [Space] switch",
+		"Description: " + descShown + "  (English, optional)",
+	}
+	var lines []string
+	lines = append(lines, wrapLine("Start a new gist. The folder and starter file(s) are made in the root for you; nothing goes to GitHub until you confirm.", inner)...)
+	lines = append(lines, "")
+	for i, row := range rows {
+		prefix := "  "
+		if i == m.newFocus {
+			prefix = "❯ "
+		}
+		lines = append(lines, wrapLine(prefix+row, inner)...)
+	}
+	lines = append(lines, "")
+	if name != "" {
+		files := []string{}
+		if m.newFA {
+			files = append(files, name+"-fa.md")
+		}
+		if m.newEN {
+			files = append(files, name+"-en.md")
+		}
+		lines = append(lines, dimStyle.Render(truncate(
+			"Will create: "+name+"/  "+strings.Join(files, ", "), inner)))
+	}
+	if problem != "" {
+		lines = append(lines, st(yellow).Render(truncate("⚠ "+problem, inner)))
+	} else {
+		lines = append(lines, st(green).Render("✓ Ready — Enter on the last field creates the folder."))
+	}
+	if m.msg != "" {
+		lines = append(lines, "")
+		for _, l := range wrapLine(m.msg, inner) {
+			lines = append(lines, errStyle.Render(l))
+		}
+	}
+	box := panel("Create new gist", magenta, lines, w)
+	return lipgloss.Place(m.width, m.height-1, lipgloss.Center, lipgloss.Center, box) +
+		"\n" + footer(m.width,
+		keyChip("Tab", "next field"), keyChip("Ctrl+V", "paste"),
+		keyChip("Enter", "next / create folder"), keyChip("Esc", "cancel"))
+}
+
+func (m Model) newGistDoneView() string {
+	w := min(m.width, 84)
+	inner := w - 4
+	name := strings.TrimSpace(m.newName)
+	var lines []string
+	lines = append(lines, st(green).Render("✓ Folder created: "+m.newFolder))
+	lines = append(lines, "")
+	lines = append(lines, wrapLine("Write your gist in the starter file, then publish it. You can also publish now and edit later — syncing pushes your edits.", inner)...)
+	lines = append(lines, "")
+	lines = append(lines, "  [o] Open the starter file and write")
+	lines = append(lines, "  [c] Create the gist on GitHub now")
+	lines = append(lines, "  [Enter] Later — just save the folder")
+	if m.msg != "" {
+		lines = append(lines, "")
+		for _, l := range wrapLine(m.msg, inner) {
+			lines = append(lines, st(yellow).Render(l))
+		}
+	}
+	_ = name
+	box := panel("New gist folder ready", green, lines, w)
+	return lipgloss.Place(m.width, m.height-1, lipgloss.Center, lipgloss.Center, box) +
+		"\n" + footer(m.width,
+		keyChip("o", "write"), keyChip("c", "publish now"), keyChip("Enter", "later"))
 }

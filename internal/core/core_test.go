@@ -715,11 +715,29 @@ func TestCommitMessageAndFilesSubset(t *testing.T) {
 
 func TestRootLogic(t *testing.T) {
 	home := t.TempDir()
+	// os.UserHomeDir reads HOME on Unix/macOS but USERPROFILE on
+	// Windows; set both so the fake home is the home everywhere.
 	t.Setenv("HOME", home)
-	// Home itself and system folders are refused with guidance.
-	if err := ValidateRoot(home); err == nil ||
-		!strings.Contains(err.Error(), "home folder") {
-		t.Fatalf("home root: %v", err)
+	t.Setenv("USERPROFILE", home)
+	// Home itself and system folders are refused with guidance,
+	// however the path is spelled.
+	for _, spelling := range []string{home, home + string(filepath.Separator)} {
+		if err := ValidateRoot(spelling); err == nil ||
+			!strings.Contains(err.Error(), "home folder") {
+			t.Fatalf("home root %q: %v", spelling, err)
+		}
+	}
+	// A symlink/junction alias of home is still home (macOS
+	// /var -> /private/var, Windows junctions).
+	alias := filepath.Join(t.TempDir(), "home-alias")
+	if err := os.Symlink(home, alias); err == nil {
+		if err := ValidateRoot(alias); err == nil ||
+			!strings.Contains(err.Error(), "home folder") {
+			t.Fatalf("home alias root: %v", err)
+		}
+		if !samePath(alias, home) || samePath(home, filepath.Join(home, "gists")) {
+			t.Fatal("samePath alias/subfolder mismatch")
+		}
 	}
 	if _, err := CheckRoot(filepath.Join(home, "a-file")); err == nil {
 		// not existing yet is fine; create file then check
