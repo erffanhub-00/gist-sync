@@ -66,9 +66,12 @@ sign-in is read in memory for the GitHub API calls and wiped after.
 
 Run `gist-sync` with no arguments. If you used an older version, your
 saved root is adopted automatically and shown in the header. On a
-fresh start you pick the root folder (suggested: `~/gists`, or the
-folder you are standing in when it already holds gist folders) with a
-live preview of what will happen there. Then the scan report opens.
+fresh start the root picker opens with a suggested folder already
+filled in (usually `~/gists`, or the folder you are standing in when
+it already holds gist folders) — press `Enter` to accept it, `Tab`
+to cycle other suggestions, or type/paste your own path (`Ctrl+V`
+and right-click paste work). A live preview shows what will happen
+there before anything is created. Then the scan report opens.
 
 ## Daily use
 
@@ -117,11 +120,16 @@ non-interactive run never confirms anything by itself.
 
 ## Creating a new gist
 
-1. Make a folder inside the root, for example `useful-links/`.
-2. Put `useful-links-fa.md` and/or `useful-links-en.md` inside it.
-3. Choose **Create new gist** (or run Sync all). Pick public or
-   secret (secret is the safe default), add a description if you
-   want, confirm.
+Choose **Create new gist** and name it in the app: pick the fa/en
+files, public or secret (secret is the safe default), and a
+description if you want. gist-sync creates the folder and starter
+file(s) for you, then you can open the file in your editor and
+publish now or later.
+
+Already have the files? Make a folder inside the root yourself, for
+example `useful-links/` with `useful-links-fa.md` and/or
+`useful-links-en.md` inside, then choose **Create new gist** (or run
+Sync all) and confirm.
 
 Invalid folder or file names are reported exactly, with the fix —
 gist-sync never guesses or renames your files.
@@ -149,7 +157,7 @@ gist-sync never guesses or renames your files.
 - **"No saved GitHub sign-in was found"** — sign in once with git
   (clone a private repo) so the credential helper stores it.
 - **Blocked items** — the report says exactly why and what to do.
-  Fix that one thing, then Refresh report.
+  Fix that one thing, then press `r` to rescan.
 - **Changed both here and on GitHub** — compare the folder with the
   gist on GitHub, keep the version you want, then scan again.
 - **Root on a missing drive** — plug the drive in, or Change root.

@@ -2,6 +2,15 @@ dist/
 *.exe
 /gist-sync
 /gist-sync.exe
+*.test
+coverage.out
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
 
 # Secrets / local files
 .env
