@@ -358,3 +358,54 @@ func snapshotsEqual(a, b []FileSnap) bool {
 	}
 	return true
 }
+
+// ValidGistName checks a proposed new gist/folder name against the
+// naming model. Returns "" when valid, else a plain-language reason.
+func ValidGistName(name string) string {
+	if name == "" {
+		return "type a name, like useful-links"
+	}
+	if !folderRe.MatchString(name) {
+		return "use only lowercase letters, numbers and single hyphens, like useful-links"
+	}
+	switch strings.ToUpper(name) {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		return "that name is reserved by Windows; pick another"
+	}
+	return ""
+}
+
+// CreateStarterFolder creates root/<name> with starter language
+// file(s). It never overwrites: an existing folder (any case) is an
+// error. Returns the folder path.
+func CreateStarterFolder(root, name string, langs []string) (string, error) {
+	if reason := ValidGistName(name); reason != "" {
+		return "", fmt.Errorf("%s", reason)
+	}
+	if len(langs) == 0 {
+		return "", fmt.Errorf("choose at least one language file (fa or en)")
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return "", fmt.Errorf("could not read the gists root %s: %v", root, err)
+	}
+	for _, e := range entries {
+		if strings.EqualFold(e.Name(), name) {
+			return "", fmt.Errorf("a folder named %s already exists in the root", e.Name())
+		}
+	}
+	folder := filepath.Join(root, name)
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		return "", fmt.Errorf("could not create %s: %v", folder, err)
+	}
+	for _, lang := range langs {
+		file := filepath.Join(folder, expectedFileName(name, lang))
+		content := "# " + name + "\n"
+		if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+			return folder, fmt.Errorf("folder created, but could not write %s: %v", file, err)
+		}
+	}
+	return folder, nil
+}

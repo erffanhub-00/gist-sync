@@ -90,6 +90,11 @@ func DefaultRoot() string {
 
 // ExpandFolder expands ~ and environment variables to an absolute path.
 func ExpandFolder(text string) string {
+	text = strings.TrimSpace(text)
+	// Windows "Copy as path" wraps the path in double quotes.
+	if len(text) >= 2 && text[0] == '"' && text[len(text)-1] == '"' {
+		text = strings.TrimSpace(text[1 : len(text)-1])
+	}
 	text = strings.TrimSpace(os.ExpandEnv(text))
 	if text == "~" || strings.HasPrefix(text, "~/") || strings.HasPrefix(text, `~\`) {
 		home, _ := os.UserHomeDir()
