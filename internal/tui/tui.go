@@ -6,6 +6,8 @@ package tui
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -144,7 +146,11 @@ type Model struct {
 	deleteLoaded bool
 	deleteArmed  bool
 
-	input string // change-root text
+	input         string // shared text field (root / commit message)
+	cursor        int    // cursor position in input, in runes
+	inputSelected bool   // whole input highlighted; typing replaces it
+	suggestions   []rootSuggestion
+	suggestIdx    int
 
 	// detail page
 	detail          *core.GistDetail
@@ -187,10 +193,66 @@ func New(svc *core.Service, root string, needSetup bool, version string, lock *L
 		m.msg = setupMsg[0]
 	}
 	if needSetup {
+		if root == "" {
+			root = core.DefaultRoot()
+		}
+		m.root = root
 		m.state = stChangeRoot
-		m.input = root
+		m.openRootPicker(root)
 	}
 	return m
+}
+
+type rootSuggestion struct {
+	path  string
+	label string
+}
+
+// rootSuggestions builds the Tab-cycle list for the root picker:
+// the proposed/current root first (prefilled, Enter accepts it),
+// then ~/gists, a gists folder next to the executable, and the
+// current folder. Duplicates are removed.
+func rootSuggestions(proposed string) []rootSuggestion {
+	var out []rootSuggestion
+	seen := map[string]bool{}
+	add := func(path, label string) {
+		if path == "" {
+			return
+		}
+		key := strings.ToLower(filepath.Clean(path))
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, rootSuggestion{path, label})
+	}
+	add(proposed, "suggested")
+	add(core.DefaultRoot(), "in your home folder")
+	if exe, err := os.Executable(); err == nil {
+		add(filepath.Join(filepath.Dir(exe), "gists"), "next to gist-sync itself")
+	}
+	if cwd, err := os.Getwd(); err == nil {
+		add(cwd, "the folder you started gist-sync from")
+		add(filepath.Join(cwd, "gists"), "a gists folder here")
+	}
+	return out
+}
+
+// openRootPicker prefills the proposed root, selected, so Enter
+// alone accepts it and typing/pasting replaces it.
+func (m *Model) openRootPicker(proposed string) {
+	m.suggestions = rootSuggestions(proposed)
+	m.suggestIdx = 0
+	m.setInput(proposed, true)
+}
+
+func (m *Model) cycleSuggestion(dir int) {
+	if len(m.suggestions) == 0 {
+		return
+	}
+	m.suggestIdx = (m.suggestIdx + dir + len(m.suggestions)) % len(m.suggestions)
+	m.setInput(m.suggestions[m.suggestIdx].path, true)
+	m.msg = ""
 }
 
 func (m Model) Init() tea.Cmd {
@@ -383,7 +445,7 @@ func (m *Model) chooseMenu(i int) tea.Cmd {
 	case 6:
 		return m.startScan()
 	case 7:
-		m.input = m.root
+		m.openRootPicker(m.root)
 		m.state = stChangeRoot
 	case 8:
 		m.state = stAbout
@@ -752,7 +814,7 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				row.action.Kind == core.ActionCommitPush {
 				m.editReturn = stPlan
 				m.editAction = row.action
-				m.input = row.action.CommitMessage
+				m.setInput(row.action.CommitMessage, false)
 				m.state = stEditMessage
 			} else {
 				m.msg = "Only a commit-push item has a commit message to edit."
@@ -798,28 +860,33 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "esc":
 			m.msg = "Cancelled. Nothing was changed."
 			m.state = stMenu
-		case "tab", "up", "down":
+		case "tab", "shift+tab":
 			m.formFocusDesc = !m.formFocusDesc
-		case " ", "left", "right":
-			if !m.formFocusDesc {
-				m.formSecret = !m.formSecret
-			} else if key == " " {
-				m.formDesc += " "
+			if m.formFocusDesc {
+				m.setInput(m.formDesc, false)
+			} else {
+				m.formDesc = m.input
 			}
-		case "backspace":
-			if m.formFocusDesc && m.formDesc != "" {
-				r := []rune(m.formDesc)
-				m.formDesc = string(r[:len(r)-1])
+		case "up", "down":
+			if !m.formFocusDesc {
+				m.formFocusDesc = true
+				m.setInput(m.formDesc, false)
 			}
 		case "enter":
+			if m.formFocusDesc {
+				m.formDesc = m.input
+			}
 			a := m.createAction
 			a.CreateSecret = m.formSecret
 			a.CreateDesc = strings.TrimSpace(m.formDesc)
 			a.CreateAsked = true
 			return m, m.nextCreateForm()
 		default:
-			if m.formFocusDesc && len(msg.Runes) > 0 {
-				m.formDesc += string(msg.Runes)
+			if m.formFocusDesc {
+				m.handleTextKey(msg, false)
+				m.formDesc = m.input
+			} else if key == " " || key == "left" || key == "right" {
+				m.formSecret = !m.formSecret
 			}
 		}
 	case stDeleteConfirm:
@@ -852,20 +919,16 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.cancel()
 				return m, tea.Quit
 			}
+			m.msg = ""
 			m.state = stMenu
 		case "enter":
 			return m, m.applyRoot()
-		case "backspace":
-			if m.input != "" {
-				r := []rune(m.input)
-				m.input = string(r[:len(r)-1])
-			}
-		case "ctrl+u":
-			m.input = ""
+		case "tab":
+			m.cycleSuggestion(1)
+		case "shift+tab":
+			m.cycleSuggestion(-1)
 		default:
-			if len(msg.Runes) > 0 {
-				m.input += string(msg.Runes)
-			}
+			m.handleTextKey(msg, true)
 		}
 	case stAbout:
 		switch key {
@@ -905,11 +968,13 @@ func (m *Model) stopExecute() {
 }
 
 func (m *Model) applyRoot() tea.Cmd {
-	if strings.TrimSpace(m.input) == "" {
-		m.msg = "Type a folder path first, for example the suggested one."
+	cleaned := cleanPathInput(m.input)
+	if cleaned == "" {
+		m.msg = "Type or paste a folder path first, or press Tab to pick a suggestion."
 		return nil
 	}
-	root := core.ExpandFolder(m.input)
+	m.setInput(cleaned, false)
+	root := core.ExpandFolder(cleaned)
 	if err := core.ValidateRoot(root); err != nil {
 		m.msg = err.Error()
 		return nil
@@ -939,7 +1004,22 @@ func (m *Model) applyRoot() tea.Cmd {
 		}
 	}
 	if err := core.SaveRoot(root); err != nil {
-		m.msg = err.Error()
+		// Roll the lock back: the root did not change, so do not
+		// keep holding the new root's lock (a retry would then
+		// report our own lock as another running copy).
+		if m.oldLockRelease != nil {
+			if m.lock != nil && m.lock.Release != nil {
+				m.lock.Release()
+			}
+			if m.lock != nil {
+				m.lock.Release = m.oldLockRelease
+			}
+			m.oldLockRelease = nil
+		} else if m.needSetup && m.lock != nil && m.lock.Release != nil {
+			m.lock.Release()
+			m.lock.Release = nil
+		}
+		m.msg = err.Error() + " Your root was not changed."
 		return nil
 	}
 	m.root = root
@@ -994,6 +1074,22 @@ func (m *Model) moveRootKey(key string) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) mouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	// Right-click pastes into text fields: mouse capture blocks
+	// the terminal's own right-click paste, so service it here.
+	if msg.Button == tea.MouseButtonRight && msg.Action == tea.MouseActionPress {
+		switch m.state {
+		case stChangeRoot:
+			m.pasteFromClipboard(true)
+		case stEditMessage:
+			m.pasteFromClipboard(false)
+		case stCreateForm:
+			if m.formFocusDesc {
+				m.pasteFromClipboard(false)
+				m.formDesc = m.input
+			}
+		}
+		return m, nil
+	}
 	switch msg.Button {
 	case tea.MouseButtonWheelUp:
 		if m.state == stDetail {
@@ -1259,7 +1355,7 @@ func (m *Model) detailKey(key string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.detailAction(core.ActionCommitPush) != nil {
 			m.editReturn = stDetail
 			m.editAction = nil
-			m.input = m.commitMsg
+			m.setInput(m.commitMsg, false)
 			m.state = stEditMessage
 		} else {
 			m.msg = "No commit is waiting for this gist, so there is no commit message to edit."
@@ -1332,17 +1428,8 @@ func (m *Model) editMessageKey(key string, msg tea.KeyMsg) (tea.Model, tea.Cmd) 
 			m.commitMsg = text
 		}
 		m.state = m.editReturn
-	case "backspace":
-		if m.input != "" {
-			r := []rune(m.input)
-			m.input = string(r[:len(r)-1])
-		}
-	case "ctrl+u":
-		m.input = ""
 	default:
-		if len(msg.Runes) > 0 {
-			m.input += string(msg.Runes)
-		}
+		m.handleTextKey(msg, false)
 	}
 	return m, nil
 }

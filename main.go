@@ -22,7 +22,7 @@ import (
 	"github.com/erffanhub-00/gist-sync/internal/tui"
 )
 
-const version = "3.0.1"
+const version = "3.0.2"
 
 type options struct {
 	command string

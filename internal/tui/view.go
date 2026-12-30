@@ -248,17 +248,31 @@ func (m Model) rootView() string {
 	w := min(m.width, 84)
 	inner := w - 4
 	var lines []string
-	intro := "Type the root folder that holds every gist folder, for example E:\\gists — then press Enter to save it and scan."
+	intro := "The current root is filled in below. Press Enter to keep it, Tab for other suggestions, or type/paste another path (Ctrl+V works)."
 	if m.needSetup {
-		intro = "Welcome to gist-sync. Choose one root folder: each gist will live in its own folder inside it, with files named <folder>-fa.md and/or <folder>-en.md. Press Enter to save and scan."
+		intro = "Welcome to gist-sync. A suggested root folder is already filled in below — just press Enter to use it. Each gist will live in its own folder inside it, with files named <folder>-fa.md and/or <folder>-en.md. Or press Tab for other suggestions, or type/paste your own path (Ctrl+V works)."
 	}
 	lines = append(lines, wrapLine(intro, inner)...)
 	lines = append(lines, "")
 	input := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(accent).
-		Padding(0, 1).Width(inner - 2).Render(m.input + "▌")
+		Padding(0, 1).Width(inner - 2).Render(m.renderInput(inner - 6))
 	lines = append(lines, strings.Split(input, "\n")...)
+	if len(m.suggestions) > 1 {
+		lines = append(lines, dimStyle.Render("Suggestions (Tab to cycle):"))
+		for i, s := range m.suggestions {
+			mark := "  "
+			style := dimStyle
+			if i == m.suggestIdx && cleanPathInput(m.input) == s.path {
+				mark = "❯ "
+				style = boldSt(cyan)
+			}
+			lines = append(lines, style.Render(truncate(mark+s.path+"  ("+s.label+")", inner)))
+		}
+	}
 	lines = append(lines, "")
-	if status, err := core.CheckRoot(core.ExpandFolder(m.input)); err != nil {
+	if cleanPathInput(m.input) == "" {
+		lines = append(lines, errStyle.Render("⚠ Type or paste a folder path, or press Tab to pick a suggestion."))
+	} else if status, err := core.CheckRoot(core.ExpandFolder(cleanPathInput(m.input))); err != nil {
 		for _, l := range wrapLine("⚠ "+err.Error(), inner) {
 			lines = append(lines, errStyle.Render(l))
 		}
@@ -281,7 +295,8 @@ func (m Model) rootView() string {
 	}
 	box := panel("Gists root folder", accent, lines, w)
 	return lipgloss.Place(m.width, m.height-1, lipgloss.Center, lipgloss.Center, box) +
-		"\n" + footer(m.width, keyChip("Enter", "save + scan"), keyChip("Esc", "back"))
+		"\n" + footer(m.width, keyChip("Enter", "save + scan"), keyChip("Tab", "suggestions"),
+		keyChip("Ctrl+V", "paste"), keyChip("Esc", "back"))
 }
 
 // reportLines builds the colored section panels as scrollable lines.
@@ -681,7 +696,11 @@ func (m Model) createFormView() string {
 		vis = "public (listed on your GitHub profile)"
 	}
 	visLine := "Visibility: " + vis
-	descLine := "Description (English, optional): " + m.formDesc + "▌"
+	descShown := truncate(m.formDesc, max(10, inner-38))
+	if m.formFocusDesc {
+		descShown = m.renderInput(max(10, inner-38))
+	}
+	descLine := "Description (English, optional): " + descShown
 	if !m.formFocusDesc {
 		visLine = "❯ " + visLine + "   [Space] switch"
 		descLine = "  " + descLine
@@ -703,7 +722,7 @@ func (m Model) createFormView() string {
 	box := panel("Create new gist", magenta, lines, w)
 	return lipgloss.Place(m.width, m.height-1, lipgloss.Center, lipgloss.Center, box) +
 		"\n" + footer(m.width,
-		keyChip("Tab", "switch field"), keyChip("Space", "public/secret"),
+		keyChip("Tab", "switch field"), keyChip("Space", "public/secret"), keyChip("Ctrl+V", "paste"),
 		keyChip("Enter", "create"), keyChip("Esc", "cancel"))
 }
 
@@ -998,11 +1017,12 @@ func (m Model) editMessageView() string {
 	lines := wrapLine("Commit message for the ticked changes. Exactly this message will be used; nothing else is committed.", inner)
 	lines = append(lines, "")
 	input := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(accent).
-		Padding(0, 1).Width(inner - 2).Render(m.input + "▌")
+		Padding(0, 1).Width(inner - 2).Render(m.renderInput(inner - 6))
 	lines = append(lines, strings.Split(input, "\n")...)
 	box := panel("Edit commit message", accent, lines, w)
 	return lipgloss.Place(m.width, m.height-1, lipgloss.Center, lipgloss.Center, box) +
-		"\n" + footer(m.width, keyChip("Enter", "use this message"), keyChip("Esc", "keep the shown message"))
+		"\n" + footer(m.width, keyChip("Enter", "use this message"), keyChip("Ctrl+V", "paste"),
+		keyChip("Esc", "keep the shown message"))
 }
 
 func (m Model) moveRootView() string {
