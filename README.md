@@ -79,16 +79,16 @@ The menu opens with the scan report already shown:
 | Sync all | Plan for everything ready; confirm, then run |
 | Sync one gist | Pick one folder, sync only that |
 | Gist details | Branch, ahead/behind, changed files with +/-, diff, commits, actions |
-| Create new gist | Publish a new folder from the root |
+| Create new gist | Name it in the app; folder and starter file are made for you, then publish |
 | Delete a gist | Delete on GitHub; a dirty local folder is protected |
-| List gists | Every gist on your account |
-| Refresh report | Scan again, change nothing |
+| Open root folder | Show the gists root in your file manager |
 | Change root | Pick another root; nothing is moved unless you confirm |
 | About / Exit | |
 
 Keys: `↑↓` choose, `1`–`9` jump, `Enter` open, `Space` tick/untick in
 a plan, `e` edit the commit message, `d` gist details, `r` rescan,
-mouse click and wheel work everywhere, `Esc` goes back changing
+`o` open in browser, `y` copy link, `f` open folder, mouse click
+and wheel work everywhere, `Esc` goes back changing
 nothing, `q` quits.
 
 In **Gist details** you see exactly what changed, file by file, with

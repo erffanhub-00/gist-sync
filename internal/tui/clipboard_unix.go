@@ -37,3 +37,48 @@ func platformClipboard() (string, error) {
 	}
 	return "", errors.New("clipboard unavailable")
 }
+
+func platformClipboardWrite(text string) error {
+	var cmds [][]string
+	if runtime.GOOS == "darwin" {
+		cmds = [][]string{{"pbcopy"}}
+	} else {
+		cmds = [][]string{
+			{"wl-copy"},
+			{"xclip", "-selection", "clipboard"},
+			{"xsel", "--clipboard", "--input"},
+		}
+	}
+	for _, c := range cmds {
+		path, err := exec.LookPath(c[0])
+		if err != nil {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		cmd := exec.CommandContext(ctx, path, c[1:]...)
+		stdin, err := cmd.StdinPipe()
+		if err != nil {
+			cancel()
+			continue
+		}
+		if err := cmd.Start(); err != nil {
+			cancel()
+			continue
+		}
+		stdin.Write([]byte(text))
+		stdin.Close()
+		err = cmd.Wait()
+		cancel()
+		if err == nil {
+			return nil
+		}
+	}
+	return errors.New("clipboard unavailable")
+}
+
+func platformOpen(target string) error {
+	if runtime.GOOS == "darwin" {
+		return exec.Command("open", target).Start()
+	}
+	return exec.Command("xdg-open", target).Start()
+}

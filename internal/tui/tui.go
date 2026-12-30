@@ -35,6 +35,8 @@ const (
 	stEditMessage
 	stMoveRoot
 	stLoading
+	stNewGist
+	stNewGistDone
 )
 
 type pickPurpose int
@@ -44,7 +46,6 @@ const (
 	pickDetail
 	pickCreate
 	pickDelete
-	pickList
 )
 
 // LockHolder carries the per-root lock release across root changes.
@@ -168,6 +169,16 @@ type Model struct {
 	pendingMove    []string
 	oldLockRelease func()
 
+	// guided new-gist form
+	newName    string
+	newFA      bool
+	newEN      bool
+	newSecret  bool
+	newDesc    string
+	newFocus   int // 0 name, 1 languages, 2 visibility, 3 description
+	newFolder  string
+	pendingNew string // create this folder's gist after the rescan
+
 	// edit-message screen
 	editReturn state
 	editAction *core.Action
@@ -229,17 +240,44 @@ func rootSuggestions(proposed string) []rootSuggestion {
 	add(proposed, "suggested")
 	add(core.DefaultRoot(), "in your home folder")
 	if exe, err := os.Executable(); err == nil {
-		add(filepath.Join(filepath.Dir(exe), "gists"), "next to gist-sync itself")
+		path, label := rootBeside(filepath.Dir(exe), "next to gist-sync itself")
+		add(path, label)
 	}
 	if cwd, err := os.Getwd(); err == nil {
-		add(cwd, "the folder you started gist-sync from")
-		add(filepath.Join(cwd, "gists"), "a gists folder here")
+		path, label := rootBeside(cwd, "the folder you started gist-sync from")
+		add(path, label)
 	}
 	return out
 }
 
 // openRootPicker prefills the proposed root, selected, so Enter
 // alone accepts it and typing/pasting replaces it.
+// rootBeside suggests base itself when it already is the gists
+// root (named "gists" or holding linked gist folders), never a
+// nested base/gists. Otherwise it suggests base/gists.
+func rootBeside(base, label string) (string, string) {
+	if strings.EqualFold(filepath.Base(base), "gists") || holdsLinkedGists(base) {
+		return base, label + " (already your gists root)"
+	}
+	return filepath.Join(base, "gists"), label
+}
+
+func holdsLinkedGists(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		if st, err := os.Stat(filepath.Join(dir, e.Name(), ".git")); err == nil && st.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Model) openRootPicker(proposed string) {
 	m.suggestions = rootSuggestions(proposed)
 	m.suggestIdx = 0
@@ -318,33 +356,53 @@ func (m Model) menu() []menuItem {
 	if m.scan != nil {
 		gists = len(m.scan.Gists)
 	}
-	syncDesc := "scan, plan, confirm — nothing changes before you approve"
+	syncDesc := "everything is already up to date"
 	if ready > 0 {
 		syncDesc = fmt.Sprintf("run the plan for %d ready item(s), after your confirmation", ready)
 	}
+	folders := ready + blocked
+	if m.scan != nil {
+		folders += len(m.scan.UpToDate)
+	}
+	folderDesc := "pick one folder, sync only that"
+	detailDesc := "branch, changes, diff, commits, actions"
+	if folders == 0 {
+		folderDesc = "no gist folders here yet — create one below"
+		detailDesc = "no gist folders here yet — create one below"
+	}
+	createDesc := "name it here; folder and starter file are made for you"
+	if creates > 0 {
+		createDesc = fmt.Sprintf("publish %d ready new folder(s), or start a new one", creates)
+	}
+	deleteDesc := "delete on GitHub; local folder protected"
+	if !ghOK {
+		deleteDesc = "needs GitHub — fix the report problem, then rescan (r)"
+	} else if gists == 0 {
+		deleteDesc = "you have no gists on GitHub yet"
+	}
 	items := []menuItem{
-		{"Sync all", syncDesc, ready > 0, "Nothing is ready to sync right now. Blocked items above need your attention first; nothing was changed."},
-		{"Sync one gist", "pick a single folder and sync only that one", m.scan != nil && (ready+blocked+len(m.scan.UpToDate)) > 0, "No gist folders here yet."},
-		{"Gist details", "open one gist: branch, changes, diff, commits, actions", m.scan != nil && (ready+blocked+len(m.scan.UpToDate)) > 0, "No gist folders here yet."},
-		{"Create new gist", "publish a new folder from the root as a gist", ghOK && (creates > 0 || blocked > 0), ""},
-		{"Delete a gist", "delete a gist from GitHub (local folder protected)", ghOK && gists > 0, ""},
-		{"List gists", "every gist on your GitHub account", ghOK, ""},
-		{"Refresh report", "scan again, change nothing", true, ""},
+		{"Sync all", syncDesc, ready > 0, "Everything is already up to date, so there is nothing to sync. Nothing was changed."},
+		{"Sync one gist", folderDesc, folders > 0, "No gist folders here yet. Choose Create new gist to make the first one."},
+		{"Gist details", detailDesc, folders > 0, "No gist folders here yet. Choose Create new gist to make the first one."},
+		{"Create new gist", createDesc, true, ""},
+		{"Delete a gist", deleteDesc, ghOK && gists > 0, deleteDesc},
+		{"Open root folder", "show the gists root in your file manager", true, ""},
 		{"Change root", "choose a different gists root folder", true, ""},
-		{"About", "about gist-sync and its author", true, ""},
+		{"About", "version, shortcuts and links", true, ""},
 		{"Exit", "close gist-sync", true, ""},
 	}
-	if !ghOK {
-		note := "GitHub could not be checked, so this is unavailable. Fix the problem in the report, then press Refresh report."
-		for i := range items {
-			if (i == 3 || i == 4 || i == 5) && items[i].note == "" {
-				items[i].note = note
-			}
-		}
-	} else if creates == 0 && blocked == 0 {
-		items[3].note = "No new gist folder is ready. Create a folder such as useful-links/ containing useful-links-fa.md and/or useful-links-en.md inside the root, then refresh."
-	}
 	return items
+}
+
+// firstUsableMenu is where selection starts after a scan: the
+// first item that actually does something, never an unavailable one.
+func (m Model) firstUsableMenu() int {
+	for i, item := range m.menu() {
+		if item.enabled {
+			return i
+		}
+	}
+	return 0
 }
 
 func (m *Model) chooseMenu(i int) tea.Cmd {
@@ -399,8 +457,10 @@ func (m *Model) chooseMenu(i int) tea.Cmd {
 			return strings.ToLower(rows[a].name) < strings.ToLower(rows[b].name)
 		})
 		m.openPick(pickDetail, "Gist details — pick a gist", rows)
-	case 3: // Create
-		var rows []pickRow
+	case 3: // Create — always works, guided if no folder is ready
+		rows := []pickRow{{title: "Start a new gist…", name: "\x00new",
+			desc: "name it here; the folder and starter file are made for you"}}
+		_ = rows
 		for _, a := range m.scan.Actions {
 			if a.Kind == core.ActionCreate {
 				rows = append(rows, pickRow{
@@ -415,11 +475,7 @@ func (m *Model) chooseMenu(i int) tea.Cmd {
 				desc: "not ready: " + strings.Join(b.Reasons, " "),
 			})
 		}
-		if len(rows) == 0 {
-			rows = append(rows, pickRow{title: "No new folder yet", name: "",
-				desc: "create useful-links/useful-links-fa.md inside the root, then refresh"})
-		}
-		m.openPick(pickCreate, "Create a new gist from a folder", rows)
+		m.openPick(pickCreate, "Create a new gist", rows)
 	case 4: // Delete
 		var rows []pickRow
 		for _, g := range m.scan.Gists {
@@ -433,24 +489,19 @@ func (m *Model) chooseMenu(i int) tea.Cmd {
 			return strings.ToLower(rows[a].name) < strings.ToLower(rows[b].name)
 		})
 		m.openPick(pickDelete, "Delete a gist (fresh list from GitHub)", rows)
-	case 5: // List
-		var rows []pickRow
-		for _, g := range m.scan.Gists {
-			rows = append(rows, pickRow{title: core.FormatGist(g), name: g.ID, gist: g})
+	case 5: // Open root folder
+		if err := platformOpen(m.root); err != nil {
+			m.msg = "Could not open " + m.root + " in your file manager: " + err.Error()
+		} else {
+			m.msg = "Opened " + m.root + " in your file manager."
 		}
-		sort.Slice(rows, func(a, b int) bool {
-			return strings.ToLower(rows[a].title) < strings.ToLower(rows[b].title)
-		})
-		m.openPick(pickList, fmt.Sprintf("Your gists (%d)", len(rows)), rows)
 	case 6:
-		return m.startScan()
-	case 7:
 		m.openRootPicker(m.root)
 		m.state = stChangeRoot
-	case 8:
+	case 7:
 		m.state = stAbout
 		m.scroll = 0
-	case 9:
+	case 8:
 		m.cancel()
 		return tea.Quit
 	}
@@ -514,11 +565,6 @@ func (m *Model) choosePick() tea.Cmd {
 	switch m.pickPurpose {
 	case pickDetail:
 		return m.openDetail(row.name)
-	case pickList:
-		if row.gist != nil {
-			return m.openDetail(core.FolderNameForGist(row.gist))
-		}
-		return nil
 	case pickSyncOne:
 		var actions []*core.Action
 		var blocked []core.Blocked
@@ -539,6 +585,10 @@ func (m *Model) choosePick() tea.Cmd {
 		}
 		m.openPlan("Sync one gist — "+row.name, actions, blocked)
 	case pickCreate:
+		if row.name == "\x00new" {
+			m.openNewGist()
+			return nil
+		}
 		for _, b := range m.scan.Blocked {
 			if b.Name == row.name {
 				m.msg = row.name + " is not ready: " + strings.Join(b.Reasons, " ") +
@@ -650,6 +700,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.scan = msg.scan
 		m.state = stMenu
 		m.scroll = 0
+		m.menuIdx = m.firstUsableMenu()
+		if m.pendingNew != "" {
+			name := m.pendingNew
+			m.pendingNew = ""
+			for _, a := range m.scan.Actions {
+				if a.Kind == core.ActionCreate && a.Name == name {
+					a.CreateSecret = m.newSecret
+					a.CreateDesc = m.newDesc
+					a.CreateAsked = true
+					m.pendingPlan = []*core.Action{a}
+					return m, m.startExecute(m.pendingPlan)
+				}
+			}
+			m.msg = name + "/ is ready in the root. Choose Create new gist when you want to publish it."
+		}
 		return m, nil
 	case resultMsg:
 		m.results = append(m.results, msg.r)
@@ -732,6 +797,12 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case stMoveRoot:
 		updated, cmd := m.moveRootKey(key)
+		return *updated.(*Model), cmd
+	case stNewGist:
+		updated, cmd := m.newGistKey(key, msg)
+		return *updated.(*Model), cmd
+	case stNewGistDone:
+		updated, cmd := m.newGistDoneKey(key)
 		return *updated.(*Model), cmd
 	case stDetail:
 		updated, cmd := m.detailKey(key, msg)
@@ -852,6 +923,21 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.pickIdx = min(len(m.pick)-1, m.pickIdx+10)
 		case "enter":
 			return m, m.choosePick()
+		case "o", "y":
+			if len(m.pick) > 0 && m.pick[m.pickIdx].gist != nil {
+				url := "https://gist.github.com/" + m.pick[m.pickIdx].gist.ID
+				if key == "o" {
+					if err := platformOpen(url); err != nil {
+						m.msg = "Could not open the browser: " + err.Error()
+					} else {
+						m.msg = "Opened " + url + " in your browser."
+					}
+				} else if err := platformClipboardWrite(url); err != nil {
+					m.msg = "Could not copy the link: " + err.Error()
+				} else {
+					m.msg = "Copied " + url
+				}
+			}
 		case "esc", "q":
 			m.state = stMenu
 		}
@@ -1086,6 +1172,15 @@ func (m Model) mouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			if m.formFocusDesc {
 				m.pasteFromClipboard(false)
 				m.formDesc = m.input
+			}
+		case stNewGist:
+			if m.newFocus == 0 || m.newFocus == 3 {
+				m.pasteFromClipboard(false)
+				if m.newFocus == 0 {
+					m.newName = m.input
+				} else {
+					m.newDesc = m.input
+				}
 			}
 		}
 		return m, nil
@@ -1399,6 +1494,30 @@ func (m *Model) detailKey(key string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			folder, dirty, ahead, exists := svc.LocalDeleteState(ctx, root, gist)
 			return deleteStateMsg{folder, dirty, ahead, exists}
 		}
+	case "o":
+		if d.Gist == nil || d.Gist.ID == "" {
+			m.msg = "This folder is not on GitHub yet, so there is no page to open."
+		} else if err := platformOpen("https://gist.github.com/" + d.Gist.ID); err != nil {
+			m.msg = "Could not open the browser: " + err.Error()
+		} else {
+			m.msg = "Opened the gist in your browser."
+		}
+	case "y":
+		if d.Gist == nil || d.Gist.ID == "" {
+			m.msg = "This folder is not on GitHub yet, so there is no link to copy."
+		} else if err := platformClipboardWrite("https://gist.github.com/" + d.Gist.ID); err != nil {
+			m.msg = "Could not copy the link: " + err.Error()
+		} else {
+			m.msg = "Copied https://gist.github.com/" + d.Gist.ID
+		}
+	case "f":
+		if d.Path == "" {
+			m.msg = "This gist has no local folder yet. Sync it to download it first."
+		} else if err := platformOpen(d.Path); err != nil {
+			m.msg = "Could not open the folder: " + err.Error()
+		} else {
+			m.msg = "Opened " + d.Path + " in your file manager."
+		}
 	case "r":
 		return m, m.openDetail(d.Name)
 	}
@@ -1430,6 +1549,137 @@ func (m *Model) editMessageKey(key string, msg tea.KeyMsg) (tea.Model, tea.Cmd) 
 		m.state = m.editReturn
 	default:
 		m.handleTextKey(msg, false)
+	}
+	return m, nil
+}
+
+// --- Guided new-gist form ---
+
+func (m *Model) openNewGist() {
+	m.newName, m.newDesc = "", ""
+	m.newFA, m.newEN = true, true
+	m.newSecret = true
+	m.newFocus = 0
+	m.msg = ""
+	m.setInput("", false)
+	m.state = stNewGist
+}
+
+func (m Model) newGistProblem() string {
+	name := strings.TrimSpace(m.newName)
+	if reason := core.ValidGistName(name); reason != "" {
+		return reason
+	}
+	if entries, err := os.ReadDir(m.root); err == nil {
+		for _, e := range entries {
+			if strings.EqualFold(e.Name(), name) {
+				return "a folder named " + e.Name() + " already exists in the root"
+			}
+		}
+	}
+	if !m.newFA && !m.newEN {
+		return "choose at least one language file (fa or en)"
+	}
+	return ""
+}
+
+func (m *Model) newGistKey(key string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	syncField := func() {
+		if m.newFocus == 0 {
+			m.newName = m.input
+		} else if m.newFocus == 3 {
+			m.newDesc = m.input
+		}
+	}
+	switch key {
+	case "esc":
+		m.msg = "Cancelled. Nothing was created."
+		m.state = stMenu
+		return m, nil
+	case "tab", "down":
+		syncField()
+		m.newFocus = (m.newFocus + 1) % 4
+	case "shift+tab", "up":
+		syncField()
+		m.newFocus = (m.newFocus + 3) % 4
+	case "enter":
+		syncField()
+		if m.newFocus < 3 {
+			m.newFocus++
+			break
+		}
+		if problem := m.newGistProblem(); problem != "" {
+			m.msg = "Not yet: " + problem + "."
+			return m, nil
+		}
+		var langs []string
+		if m.newFA {
+			langs = append(langs, "fa")
+		}
+		if m.newEN {
+			langs = append(langs, "en")
+		}
+		folder, err := core.CreateStarterFolder(m.root, strings.TrimSpace(m.newName), langs)
+		if err != nil {
+			m.msg = err.Error()
+			return m, nil
+		}
+		m.newFolder = folder
+		m.msg = ""
+		m.state = stNewGistDone
+		return m, nil
+	default:
+		switch m.newFocus {
+		case 0, 3:
+			m.handleTextKey(msg, false)
+			syncField()
+		case 1:
+			if key == "f" || key == "left" {
+				m.newFA = !m.newFA
+			} else if key == "e" || key == "right" {
+				m.newEN = !m.newEN
+			} else if key == " " {
+				m.newFA, m.newEN = !m.newFA, !m.newEN
+			}
+		case 2:
+			if key == " " || key == "left" || key == "right" {
+				m.newSecret = !m.newSecret
+			}
+		}
+		return m, nil
+	}
+	if m.newFocus == 0 {
+		m.setInput(m.newName, false)
+	} else if m.newFocus == 3 {
+		m.setInput(m.newDesc, false)
+	}
+	return m, nil
+}
+
+func (m *Model) newGistDoneKey(key string) (tea.Model, tea.Cmd) {
+	switch key {
+	case "o": // open starter file in the default editor
+		name := strings.TrimSpace(m.newName)
+		lang := "en"
+		if m.newFA {
+			lang = "fa"
+		}
+		file := filepath.Join(m.newFolder, name+"-"+lang+".md")
+		if err := platformOpen(file); err != nil {
+			m.msg = "Could not open " + file + ": " + err.Error()
+		} else {
+			m.msg = "Opened " + filepath.Base(file) + " — write your gist, save, then press c here to publish it."
+		}
+	case "c": // create on GitHub now (explicit confirmation)
+		if m.scan == nil || !m.scan.GitHubOK {
+			m.msg = "GitHub could not be checked, so the gist cannot be created yet. The folder is saved; fix the report problem, rescan with r, then Create new gist."
+			return m, nil
+		}
+		m.pendingNew = strings.TrimSpace(m.newName)
+		return m, m.startScan()
+	case "enter", "esc", "q":
+		m.msg = strings.TrimSpace(m.newName) + "/ is saved in the root. Publish it any time with Create new gist."
+		return m, m.startScan()
 	}
 	return m, nil
 }
