@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -192,3 +194,119 @@ func TestDetailKeys(t *testing.T) {
 		t.Fatalf("commit files = %v", a.CommitFiles)
 	}
 }
+
+func TestMenuReasonsAndSelection(t *testing.T) {
+	m := fakeModel(120, 40)
+	m.scan.Actions = nil
+	m.scan.Blocked = nil
+	items := m.menu()
+	if items[0].enabled || !strings.Contains(items[0].desc, "already up to date") {
+		t.Errorf("sync all should explain itself: %+v", items[0])
+	}
+	if !items[3].enabled {
+		t.Error("create must always be enabled (guided flow)")
+	}
+	if got := m.firstUsableMenu(); got != 1 {
+		t.Errorf("selection should start on first usable item, got %d", got)
+	}
+	view := stripANSI(m.View())
+	if strings.Contains(view, "(unavailable)") {
+		t.Error("bare (unavailable) must not appear")
+	}
+}
+
+func TestAboutFooterNoDuplicates(t *testing.T) {
+	m := fakeModel(120, 40)
+	m.state = stAbout
+	view := stripANSI(m.View())
+	lines := strings.Split(view, "\n")
+	if strings.Count(lines[len(lines)-1], "back") != 1 {
+		t.Errorf("about footer should say back once:\n%s", view)
+	}
+	if len(lines) > 34 {
+		t.Errorf("about panel should size to content, got %d lines", len(lines))
+	}
+}
+
+// sameSuggestedPath compares two suggested paths canonically:
+// separator and case differences (Windows) and aliases of the
+// parent folder (8.3 short names, symlinks) do not count, but a
+// different final folder — e.g. a nested gists\gists — does.
+func sameSuggestedPath(got, want string) bool {
+	got, want = filepath.Clean(got), filepath.Clean(want)
+	if strings.EqualFold(got, want) {
+		return true
+	}
+	if !strings.EqualFold(filepath.Base(got), filepath.Base(want)) {
+		return false
+	}
+	gotInfo, gotErr := os.Stat(filepath.Dir(got))
+	wantInfo, wantErr := os.Stat(filepath.Dir(want))
+	return gotErr == nil && wantErr == nil && os.SameFile(gotInfo, wantInfo)
+}
+
+func TestRootSuggestionNeverNests(t *testing.T) {
+	base := t.TempDir()
+	gists := filepath.Join(base, "gists")
+	if path, _ := rootBeside(gists, "x"); !sameSuggestedPath(path, gists) {
+		t.Errorf("folder named gists must suggest itself, got %s", path)
+	}
+	linked := filepath.Join(base, "work")
+	if err := mkdirAll(filepath.Join(linked, "notes", ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if path, _ := rootBeside(linked, "x"); !sameSuggestedPath(path, linked) {
+		t.Errorf("folder holding linked gists must suggest itself, got %s", path)
+	}
+	plain := filepath.Join(base, "plain")
+	if err := mkdirAll(plain); err != nil {
+		t.Fatal(err)
+	}
+	if path, _ := rootBeside(plain, "x"); !sameSuggestedPath(path, filepath.Join(plain, "gists")) {
+		t.Errorf("plain folder suggests gists inside, got %s", path)
+	}
+}
+
+func TestGuidedCreateFlow(t *testing.T) {
+	root := t.TempDir()
+	m := fakeModel(100, 35)
+	m.root = root
+	m.openNewGist()
+	// Invalid name is explained and Enter does not create.
+	m.newName = "Bad Name"
+	if m.newGistProblem() == "" {
+		t.Fatal("invalid name must have a problem")
+	}
+	// Valid name, fa only.
+	m.newName = "useful-links"
+	m.newEN = false
+	m.newFocus = 3
+	m.setInput("", false)
+	updated, _ := m.newGistKey("enter", tea.KeyMsg{Type: tea.KeyEnter})
+	m = *updated.(*Model)
+	if m.state != stNewGistDone {
+		t.Fatalf("expected done screen, state=%v msg=%q", m.state, m.msg)
+	}
+	if _, err := statFile(root + "/useful-links/useful-links-fa.md"); err != nil {
+		t.Errorf("starter file missing: %v", err)
+	}
+	if _, err := statFile(root + "/useful-links/useful-links-en.md"); err == nil {
+		t.Error("en file should not exist when unticked")
+	}
+	// Existing folder is refused with a reason.
+	m.openNewGist()
+	m.newName = "useful-links"
+	if !strings.Contains(m.newGistProblem(), "already exists") {
+		t.Errorf("existing folder problem = %q", m.newGistProblem())
+	}
+	// Cancel creates nothing.
+	m.newName = "another-one"
+	updated, _ = m.newGistKey("esc", tea.KeyMsg{Type: tea.KeyEsc})
+	m = *updated.(*Model)
+	if _, err := statFile(root + "/another-one"); err == nil {
+		t.Error("cancel must not create the folder")
+	}
+}
+
+func mkdirAll(path string) error                { return os.MkdirAll(path, 0o755) }
+func statFile(path string) (os.FileInfo, error) { return os.Stat(path) }

@@ -52,27 +52,96 @@ func CheckRoot(root string) (status string, err error) {
 	}
 }
 
+// canonicalPath returns an absolute, cleaned path with symlinks
+// resolved as far as the filesystem allows (the deepest existing
+// ancestor is resolved, the rest appended). This makes comparisons
+// work across macOS /var -> /private/var links, Windows junctions,
+// drive-letter case, and separator differences.
+func canonicalPath(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		abs = filepath.Clean(path)
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	} else {
+		// Resolve the deepest existing ancestor, keep the tail.
+		dir, tail := abs, ""
+		for {
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			tail = filepath.Join(filepath.Base(dir), tail)
+			dir = parent
+			if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+				abs = filepath.Join(resolved, tail)
+				break
+			}
+		}
+	}
+	abs = filepath.Clean(abs)
+	if runtime.GOOS == "windows" {
+		abs = strings.TrimPrefix(abs, `\\?\`)
+	}
+	return abs
+}
+
+// samePath reports whether two paths name the same folder, however
+// they are spelled: symlink/junction aliases (os.SameFile), case
+// differences on case-insensitive filesystems (Windows, macOS),
+// trailing separators, and relative vs absolute forms.
+func samePath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if ai, err := os.Stat(a); err == nil {
+		if bi, err := os.Stat(b); err == nil && os.SameFile(ai, bi) {
+			return true
+		}
+	}
+	ca, cb := canonicalPath(a), canonicalPath(b)
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return strings.EqualFold(ca, cb)
+	}
+	return ca == cb
+}
+
 // validateRootShape refuses system/home/gist-internal roots.
 func validateRootShape(root string) error {
-	lower := strings.ToLower(root)
 	home, _ := os.UserHomeDir()
-	if home != "" && strings.EqualFold(filepath.Clean(root), filepath.Clean(home)) {
+	if home != "" && samePath(root, home) {
 		return fmt.Errorf("that is your home folder; gist folders would mix with everything else. Pick a dedicated folder such as %s", filepath.Join(home, "gists"))
 	}
+	canon := canonicalPath(root)
 	if runtime.GOOS == "windows" {
-		if len(root) <= 3 {
+		if len(canon) <= 3 {
 			return fmt.Errorf("that is the root of a drive; pick the gists folder itself instead")
 		}
-		for _, bad := range []string{`\windows`, `\program files`, `\program files (x86)`, `\programdata`} {
-			if strings.Contains(lower, bad) {
+		// System folders only count at the top of a drive, so a
+		// user folder like C:\Users\me\windows-gists stays allowed.
+		parts := strings.Split(strings.ToLower(canon), `\`)
+		if len(parts) > 1 {
+			switch parts[1] {
+			case "windows", "program files", "program files (x86)", "programdata":
 				return fmt.Errorf("that is a Windows system folder, so gist-sync will not use it: %s", root)
 			}
 		}
 	} else {
+		lower := strings.ToLower(filepath.ToSlash(canon))
+		// macOS resolves /etc and /var through /private; compare
+		// the logical location.
+		lower = strings.TrimPrefix(lower, "/private")
 		if lower == "/" {
 			return fmt.Errorf("that is the filesystem root; pick the gists folder itself instead")
 		}
-		for _, bad := range []string{"/usr", "/etc", "/bin", "/sbin", "/var", "/system"} {
+		// /var itself is a system folder, but user folders live
+		// under it (macOS temp dirs are /var/folders/...), so only
+		// the exact folder is refused there.
+		if lower == "/var" {
+			return fmt.Errorf("that is a system folder, so gist-sync will not use it: %s", root)
+		}
+		for _, bad := range []string{"/usr", "/etc", "/bin", "/sbin", "/system"} {
 			if lower == bad || strings.HasPrefix(lower, bad+"/") {
 				return fmt.Errorf("that is a system folder, so gist-sync will not use it: %s", root)
 			}
