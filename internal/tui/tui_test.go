@@ -2,6 +2,7 @@ package tui
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -227,24 +228,41 @@ func TestAboutFooterNoDuplicates(t *testing.T) {
 	}
 }
 
+// sameSuggestedPath compares two suggested paths canonically:
+// separator and case differences (Windows) and aliases of the
+// parent folder (8.3 short names, symlinks) do not count, but a
+// different final folder — e.g. a nested gists\gists — does.
+func sameSuggestedPath(got, want string) bool {
+	got, want = filepath.Clean(got), filepath.Clean(want)
+	if strings.EqualFold(got, want) {
+		return true
+	}
+	if !strings.EqualFold(filepath.Base(got), filepath.Base(want)) {
+		return false
+	}
+	gotInfo, gotErr := os.Stat(filepath.Dir(got))
+	wantInfo, wantErr := os.Stat(filepath.Dir(want))
+	return gotErr == nil && wantErr == nil && os.SameFile(gotInfo, wantInfo)
+}
+
 func TestRootSuggestionNeverNests(t *testing.T) {
 	base := t.TempDir()
-	gists := base + "/gists"
-	if path, _ := rootBeside(gists, "x"); path != gists {
+	gists := filepath.Join(base, "gists")
+	if path, _ := rootBeside(gists, "x"); !sameSuggestedPath(path, gists) {
 		t.Errorf("folder named gists must suggest itself, got %s", path)
 	}
-	linked := base + "/work"
-	if err := mkdirAll(linked + "/notes/.git"); err != nil {
+	linked := filepath.Join(base, "work")
+	if err := mkdirAll(filepath.Join(linked, "notes", ".git")); err != nil {
 		t.Fatal(err)
 	}
-	if path, _ := rootBeside(linked, "x"); path != linked {
+	if path, _ := rootBeside(linked, "x"); !sameSuggestedPath(path, linked) {
 		t.Errorf("folder holding linked gists must suggest itself, got %s", path)
 	}
-	plain := base + "/plain"
+	plain := filepath.Join(base, "plain")
 	if err := mkdirAll(plain); err != nil {
 		t.Fatal(err)
 	}
-	if path, _ := rootBeside(plain, "x"); path != plain+"/gists" {
+	if path, _ := rootBeside(plain, "x"); !sameSuggestedPath(path, filepath.Join(plain, "gists")) {
 		t.Errorf("plain folder suggests gists inside, got %s", path)
 	}
 }
